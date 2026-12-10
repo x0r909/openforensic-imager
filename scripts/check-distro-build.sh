@@ -85,9 +85,11 @@ distro_packages() {
 # package is an older stable on every one of these images.
 rust_setup() {
     cat <<EOF
+export CARGO_HOME=/opt/ofi/cargo
+export RUSTUP_HOME=/opt/ofi/rustup
+export PATH="\$CARGO_HOME/bin:\$PATH"
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
     | sh -s -- -y --profile minimal --default-toolchain none
-. "\$HOME/.cargo/env"
 rustup toolchain install $rust_toolchain --profile minimal
 rustup default $rust_toolchain
 rustc --version
@@ -95,10 +97,29 @@ cargo --version
 EOF
 }
 
+# The suite must not run as root. `worker-sandbox` drops privilege when the
+# worker starts as root (SEC-009), so a root-run suite hands the dropped worker
+# a root-owned staging directory and four `native-bindings` ABI tests fail with
+# `EACCES` rather than exercising the job. The image's default user is root, so
+# the build is handed to an unprivileged user here, which is also how the suite
+# runs on a workstation. This runs after `rust_setup`, whose install location is
+# outside that user's home so the chown below is a single directory.
+build_user_setup() {
+    cat <<'EOF'
+build_user=ofi
+id -u "$build_user" >/dev/null 2>&1 \
+    || useradd -m -s /bin/bash "$build_user"
+mkdir -p /work
+chown "$build_user" /work
+chown -R "$build_user" /opt/ofi
+EOF
+}
+
 in_container() {
     cat <<'EOF'
 set -x
-mkdir -p /work
+cat >/usr/local/bin/ofi-distro-check <<'BODY'
+set -eu
 # The source is read-only, so build inside a copy. Exclude the host's build
 # outputs: they are large, architecture-specific, and would make the result say
 # something about this machine rather than about the distribution.
@@ -117,6 +138,12 @@ echo "OFI_STEP cargo test --workspace: exit 0"
 echo "OFI_STEP cmake configure apps/desktop"
 cmake -G Ninja -S apps/desktop -B /work/build
 echo "OFI_STEP cmake configure apps/desktop: exit 0"
+BODY
+chmod 0755 /usr/local/bin/ofi-distro-check
+su - "$build_user" -c \
+    'CARGO_HOME=/opt/ofi/cargo RUSTUP_HOME=/opt/ofi/rustup \
+     PATH=/opt/ofi/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+     /usr/local/bin/ofi-distro-check'
 EOF
 }
 
@@ -139,11 +166,24 @@ for image in "${images[@]}"; do
         printf 'set -e\n'
         printf '%s\n' "$packages"
         rust_setup
+        build_user_setup
         in_container
     )
     # `timeout` bounds a distribution whose package manager hangs on a missing
-    # mirror rather than failing. The log is kept either way.
-    if timeout 5400 docker run --rm \
+    # mirror rather than failing. It is GNU coreutils, so a macOS host running
+    # the container has neither it nor `gtimeout` unless coreutils is
+    # installed; the matrix must still run there, so the bound is dropped
+    # rather than the run refused. The log is kept either way.
+    bounded() {
+        if command -v timeout >/dev/null 2>&1; then
+            timeout 5400 "$@"
+        elif command -v gtimeout >/dev/null 2>&1; then
+            gtimeout 5400 "$@"
+        else
+            "$@"
+        fi
+    }
+    if bounded docker run --rm \
         --mount "type=bind,source=$repo_root,target=/src,readonly" \
         "$image" bash -c "$script" >"$log" 2>&1; then
         summary+=("$image: PASSED (cargo test --workspace and cmake configure)")

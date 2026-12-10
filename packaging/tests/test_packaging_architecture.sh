@@ -141,4 +141,23 @@ if grep -qE 'APPIMAGETOOL_(URL|SHA256)_(aarch64|x86_64)=$' packaging/tools.lock;
     exit 1
 fi
 
+# --- The distribution matrix does not run the suite as root ----------------
+#
+# `worker-sandbox` drops privilege when the worker starts as root (SEC-009), so
+# a root-run suite hands the dropped worker a root-owned staging directory and
+# four `native-bindings` ABI tests fail with `EACCES`. The images default to
+# root, so the matrix script must switch to an unprivileged user before running
+# the tests. `timeout` is GNU coreutils and is absent on a macOS host driving
+# Docker, so dropping the bound is the portable behaviour; refusing the run is
+# not.
+grep -q 'useradd' scripts/check-distro-build.sh
+grep -q 'su - "\$build_user"' scripts/check-distro-build.sh
+grep -q 'build_user_setup' scripts/check-distro-build.sh
+if grep -qE '^[[:space:]]*if timeout 5400 docker run' \
+    scripts/check-distro-build.sh; then
+    printf 'the distribution matrix still bounds the run with bare timeout\n' >&2
+    exit 1
+fi
+grep -q 'gtimeout' scripts/check-distro-build.sh
+
 printf 'packaging architecture derivation passed\n'

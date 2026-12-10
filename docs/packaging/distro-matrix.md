@@ -1,9 +1,12 @@
 # Distribution matrix evidence
 
-Status: all four target distributions PASSED on 2026-11-01. This document is the
-evidence record for the Phase 9 claim that the tree builds and tests on
-Ubuntu, Debian, Arch, and Fedora, and the decision record for what the matrix
-does and does not establish.
+Status: all four target distributions PASSED on 2026-11-01. That run predates
+the Phase 8 worker privilege drop and does not reproduce on the current tree
+from a root container — see "Re-run after the worker privilege drop" below,
+which records the failure, the harness fix, and the one distribution re-run
+afterwards. This document is the evidence record for the Phase 9 claim that the
+tree builds and tests on Ubuntu, Debian, Arch, and Fedora, and the decision
+record for what the matrix does and does not establish.
 
 Reproduce with:
 
@@ -56,6 +59,52 @@ problem — that is what the split looks like here.
 packages are old, and the pinned build is the supported path for E01 work. The
 matrix is independent confirmation of that sentence: it is not one
 distribution lagging, it is all four.
+
+## Re-run after the worker privilege drop (2026-12-10)
+
+`scripts/check-distro-build.sh --image ubuntu:26.04` was re-run on a macOS host
+driving Docker, and failed on the first attempt:
+
+```
+test result: FAILED. 18 passed; 4 failed
+  acquisition_job_writes_reports_and_verification_job_verifies_output
+  directory_extraction_job_writes_reports
+  ewf_acquisition_and_verification_run_through_the_parser_worker
+  preview_and_extraction_jobs_return_bounded_results
+  "message":"Io: unable to create staging directory: Permission denied (os error 13)"
+```
+
+The cause is the worker's privilege drop, not the code under test.
+`worker-sandbox` drops to an unprivileged identity only when the worker starts
+as root (SEC-009); the container's default user is root, so the dropped worker
+was handed a root-owned `/work` staging directory and every job that creates
+one failed with `EACCES` before parsing. The 2026-11-01 matrix run predates that
+control, which is why it passed.
+
+Two harness defects were fixed in `scripts/check-distro-build.sh`:
+
+- The in-container check now runs as an unprivileged `ofi` user created in the
+  image, with the Rust install under `/opt/ofi` and `sbin` on `PATH` (the
+  fixture helpers shell out to `mke2fs` and `debugfs`). `su -` alone was not
+  enough: a login shell's default `PATH` omits `/usr/sbin`, and all 13
+  `extraction` tests failed with a raw `NotFound` until it was added.
+- The 5400 s bound used `timeout`, which is GNU coreutils and absent on macOS.
+  It now falls back to `gtimeout` and then to no bound, so a macOS host can run
+  the matrix and a hung package manager is still bounded where `timeout` exists.
+
+`packaging/tests/test_packaging_architecture.sh` asserts both properties, so
+the root-run regression cannot return silently.
+
+Re-run after the fix:
+
+```
+scripts/check-distro-build.sh --image ubuntu:26.04
+ubuntu:26.04: PASSED (cargo test --workspace and cmake configure)
+```
+
+Debian, Arch, and Fedora were **not** re-run on 2026-12-10. Their 2026-11-01
+line in the table above remains the only evidence for those three, and it
+carries the same root-container caveat until they are re-run.
 
 ## What this establishes
 
