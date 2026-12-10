@@ -161,6 +161,10 @@ install(FILES
 
 enable_testing()
 add_test(NAME openforensic-imager-tests COMMAND openforensic-imager-tests)
+# The model and controller tests construct a QApplication-backed model set, so
+# they need a platform plugin; offscreen is the one every matrix image ships.
+set_tests_properties(openforensic-imager-tests PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME openforensic-imager-self-test
          COMMAND openforensic-imager --self-test)
 set_tests_properties(openforensic-imager-self-test PROPERTIES
@@ -170,8 +174,20 @@ add_test(NAME openforensic-imager-self-test-dark
 set_tests_properties(openforensic-imager-self-test-dark PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# qmltestrunner sits in the Qt bin directory, and that directory differs across
+# distributions. Resolving it at configure time keeps one test definition
+# working on every matrix image; a missing runner is a configure error, not a
+# silently absent test.
+find_program(OFI_QMLTESTRUNNER
+    NAMES qmltestrunner
+    HINTS "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_BINS}"
+    PATHS /usr/lib/qt6/bin /usr/lib64/qt6/bin /usr/libexec/qt6)
+if(NOT OFI_QMLTESTRUNNER)
+    message(FATAL_ERROR
+        "qmltestrunner was not found; install the Qt 6 declarative tools")
+endif()
 add_test(NAME openforensic-imager-qml-tests
-         COMMAND /usr/lib/qt6/bin/qmltestrunner
+         COMMAND "${OFI_QMLTESTRUNNER}"
                  -input "${CMAKE_CURRENT_SOURCE_DIR}/../../ui/qml/tests"
                  -import "${CMAKE_CURRENT_SOURCE_DIR}/../../ui/qml")
 set_tests_properties(openforensic-imager-qml-tests PROPERTIES

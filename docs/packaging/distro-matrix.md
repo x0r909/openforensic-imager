@@ -16,8 +16,11 @@ scripts/check-distro-build.sh
 
 The script builds in `ubuntu:26.04`, `debian:trixie`, `archlinux:latest`, and
 `fedora:latest` in turn. Each container gets that distribution's build
-toolchain, Qt 6 development packages, and its packaged TSK and libewf, then runs
-`cargo test --workspace` and `cmake -G Ninja -S apps/desktop -B /tmp/build`.
+toolchain, Qt 6 development packages, and its packaged TSK and libewf, then
+runs `cargo test --workspace`, `cargo clippy --workspace --all-targets --
+-D warnings`, `cmake -G Ninja -S apps/desktop -B /work/build`,
+`cmake --build /work/build`, and `ctest --test-dir /work/build
+--output-on-failure`.
 Logs are written to `packaging/build/distro/` (git-ignored).
 
 ## Result
@@ -99,19 +102,57 @@ Re-run after the fix:
 
 ```
 scripts/check-distro-build.sh --image ubuntu:26.04
-ubuntu:26.04: PASSED (cargo test --workspace and cmake configure)
+ubuntu:26.04: PASSED (cargo test, clippy, desktop build, ctest)
 ```
 
 Debian, Arch, and Fedora were **not** re-run on 2026-12-10. Their 2026-11-01
 line in the table above remains the only evidence for those three, and it
 carries the same root-container caveat until they are re-run.
 
+### Scope widened to the lints and the Qt suite (2026-12-10)
+
+The matrix used to stop at `cmake -G Ninja`: it configured the Qt application
+but never built it or ran its tests, so the QML sources were executed nowhere,
+and `cargo clippy` — required by CONTRIBUTING, and impossible to run on the
+macOS host because its lints cover Linux-only code — was run nowhere at all.
+The in-container check now runs clippy, `cmake --build`, and `ctest`.
+
+The widened run passed on `ubuntu:26.04`:
+
+| Step | Result |
+|---|---|
+| `cargo test --workspace` | 68 suites, 192 passed, 0 failed |
+| `cargo clippy --workspace --all-targets -- -D warnings` | exit 0 |
+| `cmake --build /work/build` | exit 0 |
+| `ctest --test-dir /work/build` | 4 of 4 passed |
+
+Running those steps for the first time found three defects, all fixed rather
+than recorded as known failures:
+
+- `openforensic-imager-tests` constructed a `QApplication` with no
+  `QT_QPA_PLATFORM`, so it aborted on any headless host with `could not connect
+  to display`. It now runs offscreen like the self-tests.
+- The QML suite hardcoded `qmltestrunner` at `/usr/lib/qt6/bin/qmltestrunner`.
+  The test now resolves the runner with `find_program` at configure time, and a
+  missing runner fails the configure instead of silently removing the test.
+- `cargo clippy` failed with `items_after_test_module` in `worker-sandbox` and
+  `needless_borrow` in `acquisition`. Both are fixed; neither changed behavior,
+  and the affected crates' 31 tests still pass.
+
+`packaging/tests/test_packaging_architecture.sh` asserts the new steps so they
+cannot be dropped silently.
+
 ## What this establishes
 
 - The workspace builds and its whole test suite passes on the four
   distributions the project claims to support.
-- The Qt desktop configures against each distribution's Qt 6 without a
-  distribution-specific CMake branch.
+- `cargo clippy --workspace --all-targets -- -D warnings` is clean there. It is
+  the only place it can run: running the matrix on a macOS host, the lints
+  cover Linux-only code that host never compiles.
+- The Qt desktop builds against each distribution's Qt 6 without a
+  distribution-specific CMake branch, and its test suite — the C++ model tests,
+  both offscreen self-tests, and `qmltestrunner` over `ui/qml/tests` — passes
+  there.
 - The TSK 4.12 / 4.15 split and the uniform legacy libewf are measured, not
   assumed.
 

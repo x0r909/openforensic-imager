@@ -160,4 +160,27 @@ if grep -qE '^[[:space:]]*if timeout 5400 docker run' \
 fi
 grep -q 'gtimeout' scripts/check-distro-build.sh
 
+# --- The matrix lints, builds, and runs the Qt suite -----------------------
+#
+# A configure that never builds proves nothing about the QML sources, and the
+# UI acceptance points are compile and ctest outcomes. clippy is gated here for
+# the same reason it cannot run on the host driving the matrix: its lints cover
+# `cfg(target_os = "linux")` code that never compiles on macOS.
+grep -q 'cargo clippy --workspace --all-targets -- -D warnings' \
+    scripts/check-distro-build.sh
+grep -q 'cmake --build /work/build' scripts/check-distro-build.sh
+grep -q 'ctest --test-dir /work/build --output-on-failure' \
+    scripts/check-distro-build.sh
+grep -q 'rustup toolchain install $rust_toolchain --profile minimal -c clippy' \
+    scripts/check-distro-build.sh
+
+# qmltestrunner lives in the Qt bin directory, and that directory differs across
+# distribution packages. A hardcoded path fails ctest on any image that puts Qt
+# somewhere else, so the test resolves it at configure time instead.
+if grep -q '/usr/lib/qt6/bin/qmltestrunner' apps/desktop/CMakeLists.txt; then
+    printf 'the QML test still hardcodes a qmltestrunner path\n' >&2
+    exit 1
+fi
+grep -q 'find_program(OFI_QMLTESTRUNNER' apps/desktop/CMakeLists.txt
+
 printf 'packaging architecture derivation passed\n'

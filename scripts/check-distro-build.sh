@@ -4,7 +4,8 @@ set -euo pipefail
 # Does this source tree build and test on a distribution other than the
 # reference host? Answer that with a container per distribution rather than a
 # guess: install that distribution's build dependencies and TSK/libewf
-# packages, then run the Rust workspace tests and the desktop CMake configure.
+# packages, then lint and test the Rust workspace and build and run the Qt
+# desktop test suite.
 #
 # The repository is bind-mounted read-only, so a run cannot modify it. Each
 # distribution gets a writable copy inside the container for cargo's target
@@ -90,7 +91,7 @@ export RUSTUP_HOME=/opt/ofi/rustup
 export PATH="\$CARGO_HOME/bin:\$PATH"
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
     | sh -s -- -y --profile minimal --default-toolchain none
-rustup toolchain install $rust_toolchain --profile minimal
+rustup toolchain install $rust_toolchain --profile minimal -c clippy
 rustup default $rust_toolchain
 rustc --version
 cargo --version
@@ -135,9 +136,27 @@ echo "OFI_STEP cargo test --workspace"
 cargo test --workspace
 echo "OFI_STEP cargo test --workspace: exit 0"
 
+# CONTRIBUTING requires this lint gate, and it can only run here: the lints
+# cover `cfg(target_os = "linux")` code that never compiles on the macOS host
+# driving the matrix. `--all-targets` includes the test and fixture crates.
+echo "OFI_STEP cargo clippy --workspace --all-targets -- -D warnings"
+cargo clippy --workspace --all-targets -- -D warnings
+echo "OFI_STEP cargo clippy --workspace --all-targets -- -D warnings: exit 0"
+
 echo "OFI_STEP cmake configure apps/desktop"
 cmake -G Ninja -S apps/desktop -B /work/build
 echo "OFI_STEP cmake configure apps/desktop: exit 0"
+
+echo "OFI_STEP cmake build apps/desktop"
+cmake --build /work/build
+echo "OFI_STEP cmake build apps/desktop: exit 0"
+
+# The Qt tests are the only place the QML sources are executed, so a configure
+# that never builds proves nothing about them. ctest runs the C++ model suite,
+# both offscreen self-tests, and qmltestrunner over ui/qml/tests.
+echo "OFI_STEP ctest apps/desktop"
+ctest --test-dir /work/build --output-on-failure
+echo "OFI_STEP ctest apps/desktop: exit 0"
 BODY
 chmod 0755 /usr/local/bin/ofi-distro-check
 su - "$build_user" -c \
@@ -186,7 +205,7 @@ for image in "${images[@]}"; do
     if bounded docker run --rm \
         --mount "type=bind,source=$repo_root,target=/src,readonly" \
         "$image" bash -c "$script" >"$log" 2>&1; then
-        summary+=("$image: PASSED (cargo test --workspace and cmake configure)")
+        summary+=("$image: PASSED (cargo test, clippy, desktop build, ctest)")
         printf '%s: PASSED\n' "$image"
     else
         status=$?
