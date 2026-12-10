@@ -554,6 +554,110 @@ pub fn apply_privilege_drop(uid: u32, gid: u32) -> Result<(), SandboxError> {
     Ok(())
 }
 
+
+fn set_limit(
+    resource: libc::__rlimit_resource_t,
+    soft: u64,
+    hard: u64,
+    name: &str,
+) -> Result<(), SandboxError> {
+    let limit = libc::rlimit {
+        rlim_cur: soft as libc::rlim_t,
+        rlim_max: hard as libc::rlim_t,
+    };
+    if unsafe { libc::setrlimit(resource, &limit) } != 0 {
+        return Err(last_error(&format!("setrlimit({name}) failed")));
+    }
+    Ok(())
+}
+
+fn add_path_rule(ruleset: &OwnedFd, path: &Path, allowed_access: u64) -> Result<(), SandboxError> {
+    let metadata = std::fs::metadata(path)
+        .map_err(|error| SandboxError::new(format!("unable to inspect sandbox path: {error}")))?;
+    let allowed_access = if metadata.is_dir() {
+        allowed_access
+    } else {
+        allowed_access
+            & (LANDLOCK_ACCESS_FS_EXECUTE
+                | LANDLOCK_ACCESS_FS_WRITE_FILE
+                | LANDLOCK_ACCESS_FS_READ_FILE
+                | LANDLOCK_ACCESS_FS_TRUNCATE
+                | LANDLOCK_ACCESS_FS_IOCTL_DEV)
+    };
+    let path = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| SandboxError::new("sandbox path contains a NUL byte"))?;
+    let fd = unsafe {
+        libc::open(
+            path.as_ptr(),
+            libc::O_PATH | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+        )
+    };
+    if fd < 0 {
+        return Err(last_error("unable to open sandbox policy path"));
+    }
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    let attr = PathBeneathAttr {
+        allowed_access,
+        parent_fd: fd.as_raw_fd(),
+    };
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_landlock_add_rule,
+            ruleset.as_raw_fd(),
+            LANDLOCK_RULE_PATH_BENEATH,
+            &attr,
+            0_u32,
+        )
+    };
+    if result != 0 {
+        return Err(last_error("landlock_add_rule failed"));
+    }
+    Ok(())
+}
+
+fn handled_access(abi: i64) -> u64 {
+    let mut access = LANDLOCK_ACCESS_FS_EXECUTE
+        | LANDLOCK_ACCESS_FS_WRITE_FILE
+        | LANDLOCK_ACCESS_FS_READ_FILE
+        | LANDLOCK_ACCESS_FS_READ_DIR
+        | LANDLOCK_ACCESS_FS_REMOVE_DIR
+        | LANDLOCK_ACCESS_FS_REMOVE_FILE
+        | LANDLOCK_ACCESS_FS_MAKE_CHAR
+        | LANDLOCK_ACCESS_FS_MAKE_DIR
+        | LANDLOCK_ACCESS_FS_MAKE_REG
+        | LANDLOCK_ACCESS_FS_MAKE_SOCK
+        | LANDLOCK_ACCESS_FS_MAKE_FIFO
+        | LANDLOCK_ACCESS_FS_MAKE_BLOCK
+        | LANDLOCK_ACCESS_FS_MAKE_SYM;
+    if abi >= 2 {
+        access |= LANDLOCK_ACCESS_FS_REFER;
+    }
+    if abi >= 3 {
+        access |= LANDLOCK_ACCESS_FS_TRUNCATE;
+    }
+    if abi >= 5 {
+        access |= LANDLOCK_ACCESS_FS_IOCTL_DEV;
+    }
+    access
+}
+
+fn statement(code: u16, k: u32) -> libc::sock_filter {
+    libc::sock_filter {
+        code,
+        jt: 0,
+        jf: 0,
+        k,
+    }
+}
+
+fn jump(code: u16, k: u32, jt: u8, jf: u8) -> libc::sock_filter {
+    libc::sock_filter { code, jt, jf, k }
+}
+
+fn last_error(context: &str) -> SandboxError {
+    SandboxError::new(format!("{context}: {}", std::io::Error::last_os_error()))
+}
+
 #[cfg(test)]
 mod seccomp_architecture_tests {
     use super::*;
@@ -694,107 +798,4 @@ mod seccomp_architecture_tests {
              spends a slot on nothing and the intent is unclear"
         );
     }
-}
-
-fn set_limit(
-    resource: libc::__rlimit_resource_t,
-    soft: u64,
-    hard: u64,
-    name: &str,
-) -> Result<(), SandboxError> {
-    let limit = libc::rlimit {
-        rlim_cur: soft as libc::rlim_t,
-        rlim_max: hard as libc::rlim_t,
-    };
-    if unsafe { libc::setrlimit(resource, &limit) } != 0 {
-        return Err(last_error(&format!("setrlimit({name}) failed")));
-    }
-    Ok(())
-}
-
-fn add_path_rule(ruleset: &OwnedFd, path: &Path, allowed_access: u64) -> Result<(), SandboxError> {
-    let metadata = std::fs::metadata(path)
-        .map_err(|error| SandboxError::new(format!("unable to inspect sandbox path: {error}")))?;
-    let allowed_access = if metadata.is_dir() {
-        allowed_access
-    } else {
-        allowed_access
-            & (LANDLOCK_ACCESS_FS_EXECUTE
-                | LANDLOCK_ACCESS_FS_WRITE_FILE
-                | LANDLOCK_ACCESS_FS_READ_FILE
-                | LANDLOCK_ACCESS_FS_TRUNCATE
-                | LANDLOCK_ACCESS_FS_IOCTL_DEV)
-    };
-    let path = CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| SandboxError::new("sandbox path contains a NUL byte"))?;
-    let fd = unsafe {
-        libc::open(
-            path.as_ptr(),
-            libc::O_PATH | libc::O_CLOEXEC | libc::O_NOFOLLOW,
-        )
-    };
-    if fd < 0 {
-        return Err(last_error("unable to open sandbox policy path"));
-    }
-    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-    let attr = PathBeneathAttr {
-        allowed_access,
-        parent_fd: fd.as_raw_fd(),
-    };
-    let result = unsafe {
-        libc::syscall(
-            libc::SYS_landlock_add_rule,
-            ruleset.as_raw_fd(),
-            LANDLOCK_RULE_PATH_BENEATH,
-            &attr,
-            0_u32,
-        )
-    };
-    if result != 0 {
-        return Err(last_error("landlock_add_rule failed"));
-    }
-    Ok(())
-}
-
-fn handled_access(abi: i64) -> u64 {
-    let mut access = LANDLOCK_ACCESS_FS_EXECUTE
-        | LANDLOCK_ACCESS_FS_WRITE_FILE
-        | LANDLOCK_ACCESS_FS_READ_FILE
-        | LANDLOCK_ACCESS_FS_READ_DIR
-        | LANDLOCK_ACCESS_FS_REMOVE_DIR
-        | LANDLOCK_ACCESS_FS_REMOVE_FILE
-        | LANDLOCK_ACCESS_FS_MAKE_CHAR
-        | LANDLOCK_ACCESS_FS_MAKE_DIR
-        | LANDLOCK_ACCESS_FS_MAKE_REG
-        | LANDLOCK_ACCESS_FS_MAKE_SOCK
-        | LANDLOCK_ACCESS_FS_MAKE_FIFO
-        | LANDLOCK_ACCESS_FS_MAKE_BLOCK
-        | LANDLOCK_ACCESS_FS_MAKE_SYM;
-    if abi >= 2 {
-        access |= LANDLOCK_ACCESS_FS_REFER;
-    }
-    if abi >= 3 {
-        access |= LANDLOCK_ACCESS_FS_TRUNCATE;
-    }
-    if abi >= 5 {
-        access |= LANDLOCK_ACCESS_FS_IOCTL_DEV;
-    }
-    access
-}
-
-fn statement(code: u16, k: u32) -> libc::sock_filter {
-    libc::sock_filter {
-        code,
-        jt: 0,
-        jf: 0,
-        k,
-    }
-}
-
-fn jump(code: u16, k: u32, jt: u8, jf: u8) -> libc::sock_filter {
-    libc::sock_filter { code, jt, jf, k }
-}
-
-fn last_error(context: &str) -> SandboxError {
-    SandboxError::new(format!("{context}: {}", std::io::Error::last_os_error()))
 }
