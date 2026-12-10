@@ -476,7 +476,7 @@ fn check_available_space(
     if available_bytes < needed {
         return Err(AcquisitionError::new(
             AcquisitionErrorCode::InsufficientSpace,
-            &format!(
+            format!(
                 "insufficient space: need {needed} bytes ({} GiB), available {available_bytes} bytes ({} GiB)",
                 needed / (1024 * 1024 * 1024),
                 available_bytes / (1024 * 1024 * 1024)
