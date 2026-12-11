@@ -205,21 +205,21 @@ void AppController::startVerification(const QString &imagePath) {
         emit errorRaised(QStringLiteral("Choose an image to verify."));
         return;
     }
-    if (m_verificationExpectedSha256.isEmpty()) {
-        emit errorRaised(QStringLiteral(
-            "Enter the expected SHA-256 digest before verifying an image."));
-        return;
+    QJsonObject expected;
+    QJsonArray algorithms;
+    if (!m_verificationExpectedSha256.isEmpty()) {
+        expected.insert(QStringLiteral("sha256"), m_verificationExpectedSha256);
+        algorithms.append(QStringLiteral("sha256"));
+    } else {
+        // Nothing to compare against: hash both so the report says so.
+        algorithms.append(QStringLiteral("sha256"));
+        algorithms.append(QStringLiteral("sha1"));
     }
-    // Request only digests with an expected value: the service fails a
-    // verification whose algorithm has nothing to compare against.
-    const QJsonObject expected{
-        {QStringLiteral("sha256"), m_verificationExpectedSha256},
-    };
     QString error;
     QJsonObject request{
         {QStringLiteral("operation"), QStringLiteral("verification")},
         {QStringLiteral("path"), imagePath},
-        {QStringLiteral("algorithms"), QJsonArray{QStringLiteral("sha256")}},
+        {QStringLiteral("algorithms"), algorithms},
         {QStringLiteral("expected"), expected},
     };
     if (!m_reportsDirectory.isEmpty()) {
@@ -232,9 +232,8 @@ void AppController::startVerification(const QString &imagePath) {
         emit errorRaised(error);
         return;
     }
-    trackJob(jobId,
-             {QStringLiteral("Verify image"), QStringLiteral("verification"),
-              m_evidence.imageIdForPath(imagePath), imagePath, 0, 0, {}});
+    trackJob(jobId, {QStringLiteral("Verify image"), QStringLiteral("verification"), {},
+                     imagePath, 0, 0, {}});
     setStatus(QStringLiteral("Verification running"));
 }
 
@@ -441,7 +440,8 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
     if (status == QStringLiteral("failed")) {
         // A failed verification proves nothing, so clear a stale Verified badge.
         if (pending.operation == QStringLiteral("verification")) {
-            m_evidence.setVerification(pending.imageId, QStringLiteral("unverified"));
+            m_evidence.setVerification(m_evidence.imageIdForPath(pending.imagePath),
+                                       QStringLiteral("unverified"));
         }
         emit errorRaised(snapshot.value(QStringLiteral("message")).toString());
         setStatus(QStringLiteral("Task failed"));
@@ -523,12 +523,9 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
         const QJsonObject outcomes = report.value(QStringLiteral("outcomes")).toObject();
         const QString state = verificationStateFromOutcomes(outcomes);
         QStringList parts;
-        bool mismatch = false;
         for (auto it = outcomes.begin(); it != outcomes.end(); ++it) {
             parts.append(it.key().toUpper() + QStringLiteral(": ")
                          + it.value().toString());
-            mismatch = mismatch
-                || (it.value().toString() == QStringLiteral("mismatch"));
         }
         m_properties.clear();
         m_properties.append(QStringLiteral("Verification"), QStringLiteral("Image"),
@@ -538,14 +535,12 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
             m_properties.append(QStringLiteral("Verification"), part.left(split),
                                 part.mid(split + 2));
         }
-        // Update the open image in place; the row keeps its expansion and selection.
-        m_evidence.setVerification(pending.imageId, state);
+        // The open image may have been reopened while the job ran.
+        m_evidence.setVerification(m_evidence.imageIdForPath(pending.imagePath), state);
         if (state == QStringLiteral("verified")) {
             setStatus(QStringLiteral("Verification completed · Verified"));
         } else if (state == QStringLiteral("partial")) {
             setStatus(QStringLiteral("Verification partial"));
-        } else if (mismatch) {
-            setStatus(QStringLiteral("Verification mismatch"));
         } else {
             setStatus(QStringLiteral("Verification not performed"));
         }

@@ -7,6 +7,8 @@ TestCase {
     id: testCase
     name: "EvidencePanel"
     when: windowShown
+    width: 420
+    height: 420
 
     component MockController: QtObject {
         property int activations: 0
@@ -20,26 +22,15 @@ TestCase {
         function nodeAt(index) { return get(index) }
     }
 
-    Component {
-        id: harnessComponent
+    property var theme: Theme {}
+    property var controller: MockController {}
+    property var evidenceModel: MockEvidenceModel {}
 
-        Window {
-            id: harness
-            width: 420
-            height: 420
-            visible: true
-
-            property Theme theme: Theme {}
-            property var controller: MockController {}
-            property var evidenceModel: MockEvidenceModel {}
-
-            EvidenceTree {
-                anchors.fill: parent
-                theme: harness.theme
-                controller: harness.controller
-                evidenceModel: harness.evidenceModel
-            }
-        }
+    EvidenceTree {
+        anchors.fill: parent
+        theme: testCase.theme
+        controller: testCase.controller
+        evidenceModel: testCase.evidenceModel
     }
 
     function imageRows() {
@@ -60,16 +51,13 @@ TestCase {
     }
 
     function makeTree(rows) {
-        const harness = createTemporaryObject(harnessComponent, null);
-        verify(harness !== null, "could not create the evidence panel");
-        const model = harness.evidenceModel;
-        model.clear();
+        evidenceModel.clear();
         for (let index = 0; index < rows.length; ++index) {
-            model.append(rows[index]);
+            evidenceModel.append(rows[index]);
         }
-        model.evidenceCount = rows.length;
+        evidenceModel.evidenceCount = rows.length;
         wait(50);
-        return harness;
+        return testCase;
     }
 
     function test_empty_panel_shows_only_the_empty_state() {
@@ -91,17 +79,12 @@ TestCase {
         compare(list.visible, false);
     }
 
-    function test_header_action_appears_with_evidence() {
-        const harness = makeTree(imageRows());
-        const action = findChild(findChild(harness, "evidenceHeader"), "panelHeaderAction");
-        verify(action !== null, "missing header action");
-        compare(action.visible, true);
-        compare(action.text, "Add image");
-    }
-
     function test_rows_state_identity_and_verification() {
         const harness = makeTree(imageRows());
         const list = findChild(harness, "evidenceList");
+        const action = findChild(findChild(harness, "evidenceHeader"), "panelHeaderAction");
+        compare(action.visible, true);
+        compare(action.text, "Add image");
         compare(list.count, 4);
 
         const raw = list.itemAtIndex(0);
@@ -144,7 +127,7 @@ TestCase {
         compare(findChild(first, "selectionRule").visible, true);
         compare(findChild(first, "selectionRule").width, 2);
 
-        keyClick(list, Qt.Key_Down);
+        keyClick(Qt.Key_Down);
         wait(0);
         compare(list.currentIndex, 1);
         compare(findChild(first, "selectionRule").visible, false);
@@ -153,7 +136,7 @@ TestCase {
         compare(findChild(second, "selectionRule").width, 2);
         verify(Qt.colorEqual(findChild(second, "selectionRule").color, harness.theme.accent));
 
-        keyClick(list, Qt.Key_Return);
+        keyClick(Qt.Key_Return);
         wait(0);
         compare(harness.controller.activations, 1);
     }

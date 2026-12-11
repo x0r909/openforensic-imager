@@ -14,6 +14,20 @@
 #include "main_window.h"
 #include "models.h"
 
+namespace {
+
+QString writeRawImage(const QTemporaryDir &directory, const QByteArray &bytes) {
+    const QString path = directory.filePath(QStringLiteral("disk.raw"));
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly)
+        || file.write(bytes) != qint64(bytes.size())) {
+        return {};
+    }
+    return path;
+}
+
+} // namespace
+
 class ModelTests : public QObject {
     Q_OBJECT
 
@@ -23,6 +37,7 @@ private slots:
     void evidenceVerificationTransitions();
     void verificationOutcomesMapToBadgeStates();
     void verificationUpdatesOpenEvidenceBadge();
+    void failedVerificationClearsVerifiedBadge();
     void evidenceTreeHidesCollapsedChildren();
     void evidenceTreeShowsPartitionsAndFilesystem();
     void fileListFormatsEntries();
@@ -66,6 +81,7 @@ void ModelTests::evidenceTreeShowsImageIdentity() {
              QStringLiteral("Unverified"));
     QCOMPARE(model.data(model.index(0), EvidenceTreeModel::VerificationToneRole).toString(),
              QStringLiteral("unverified"));
+    QVERIFY(model.nodeAt(0).value(QStringLiteral("expandable")).toBool());
 }
 
 void ModelTests::evidenceVerificationTransitions() {
@@ -142,12 +158,9 @@ void ModelTests::verificationOutcomesMapToBadgeStates() {
 void ModelTests::verificationUpdatesOpenEvidenceBadge() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
-    const QString path = directory.filePath(QStringLiteral("ws01-cdrive.raw"));
     const QByteArray image(512, 'A');
-    QFile file(path);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    QCOMPARE(file.write(image), qint64(image.size()));
-    file.close();
+    const QString path = writeRawImage(directory, image);
+    QVERIFY(!path.isEmpty());
 
     AppController controller;
     MainWindow window(&controller);
@@ -180,6 +193,39 @@ void ModelTests::verificationUpdatesOpenEvidenceBadge() {
              QStringLiteral("verified"));
     QCOMPARE(window.statusBar()->currentMessage(),
              QStringLiteral("Verification completed · Verified"));
+}
+
+void ModelTests::failedVerificationClearsVerifiedBadge() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = writeRawImage(directory, QByteArray(512, 'A'));
+    QVERIFY(!path.isEmpty());
+
+    AppController controller;
+    EvidenceTreeModel *evidence = controller.evidenceModel();
+    evidence->setImages({QJsonObject{{QStringLiteral("id"), QStringLiteral("image-1")},
+                                     {QStringLiteral("name"), QStringLiteral("disk.raw")},
+                                     {QStringLiteral("format"), QStringLiteral("raw")},
+                                     {QStringLiteral("path"), path},
+                                     {QStringLiteral("length"), Q_INT64_C(512)}}});
+    evidence->setVerification(QStringLiteral("image-1"), QStringLiteral("verified"));
+    QCOMPARE(evidence->data(evidence->index(0), EvidenceTreeModel::VerificationRole)
+                 .toString(),
+             QStringLiteral("Verified"));
+
+    QSignalSpy errors(&controller, &AppController::errorRaised);
+    controller.setVerificationExpectedSha256(QString(64, QLatin1Char('0')));
+    controller.startVerification(path);
+    QTRY_COMPARE_WITH_TIMEOUT(controller.statusText(), QStringLiteral("Task failed"),
+                              20000);
+
+    QCOMPARE(errors.count(), 1);
+    QCOMPARE(evidence->data(evidence->index(0), EvidenceTreeModel::VerificationRole)
+                 .toString(),
+             QStringLiteral("Unverified"));
+    QCOMPARE(evidence->data(evidence->index(0), EvidenceTreeModel::VerificationToneRole)
+                 .toString(),
+             QStringLiteral("unverified"));
 }
 
 void ModelTests::evidenceTreeHidesCollapsedChildren() {

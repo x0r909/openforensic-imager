@@ -63,15 +63,27 @@ Rectangle {
                 }
             }
 
-            Keys.onReturnPressed: (event) => {
+            Keys.onUpPressed: (event) => {
+                if (list.currentIndex > 0) {
+                    list.currentIndex -= 1;
+                }
+                event.accepted = true;
+            }
+
+            Keys.onDownPressed: (event) => {
+                if (list.currentIndex < list.count - 1) {
+                    list.currentIndex += 1;
+                }
+                event.accepted = true;
+            }
+
+            function activateSelected(event) {
                 list.activateRow(list.currentIndex);
                 event.accepted = true;
             }
 
-            Keys.onEnterPressed: (event) => {
-                list.activateRow(list.currentIndex);
-                event.accepted = true;
-            }
+            Keys.onReturnPressed: (event) => list.activateSelected(event)
+            Keys.onEnterPressed: (event) => list.activateSelected(event)
 
             delegate: ItemDelegate {
                 id: row

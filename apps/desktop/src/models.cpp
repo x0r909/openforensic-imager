@@ -36,9 +36,7 @@ QString humanBytes(quint64 bytes) {
 
 QString formatLabel(const QString &format) {
     const QString upper = format.trimmed().toUpper();
-    return upper == QStringLiteral("EWF1_E01") || upper == QStringLiteral("EWF1E01")
-        ? QStringLiteral("EWF1")
-        : upper;
+    return upper == QStringLiteral("EWF1_E01") ? QStringLiteral("EWF1") : upper;
 }
 
 QString verificationText(const QString &state) {
@@ -171,6 +169,7 @@ QVariantMap EvidenceTreeModel::nodeAt(int row) const {
         {QStringLiteral("kind"), node.kind},
         {QStringLiteral("image"), node.image},
         {QStringLiteral("partition"), node.partition},
+        {QStringLiteral("expandable"), node.expandable},
         {QStringLiteral("path"), node.path},
         {QStringLiteral("offset"), QVariant::fromValue(node.offset)},
         {QStringLiteral("payload"), node.payload.toVariantMap()},
@@ -341,6 +340,8 @@ void EvidenceTreeModel::setVerification(const QString &imageId, const QString &s
     m_nodes[stored].verification = state;
     for (int row = 0; row < m_visible.size(); ++row) {
         if (m_visible.at(row).id == imageId) {
+            // data() reads the visible copy, not m_nodes.
+            m_visible[row].verification = state;
             const QModelIndex changed = index(row, 0);
             emit dataChanged(changed, changed,
                              {VerificationRole, VerificationToneRole});
