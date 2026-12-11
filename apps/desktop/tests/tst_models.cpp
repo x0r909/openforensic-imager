@@ -1,13 +1,16 @@
 #include <QFile>
 #include <QJsonArray>
+#include <QLabel>
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSignalSpy>
+#include <QStatusBar>
 #include <QTemporaryDir>
 #include <QUuid>
 #include <QtTest>
 
 #include "app_controller.h"
+#include "main_window.h"
 #include "models.h"
 
 class ModelTests : public QObject {
@@ -21,6 +24,8 @@ private slots:
     void fileListMarksDeletedEntries();
     void propertiesExposeTimestampProvenance();
     void taskModelUpdatesProgress();
+    void taskModelReportsRunningJobText();
+    void windowShowsRunningJobAndReadOnlySource();
     void viewerRendersHexRows();
     void viewerRejectsBinaryText();
     void caseCreationWritesAuditLog();
@@ -157,6 +162,52 @@ void ModelTests::taskModelUpdatesProgress() {
                                   {QStringLiteral("completed_bytes"), 100},
                                   {QStringLiteral("total_bytes"), 100}});
     QCOMPARE(model.data(model.index(0), TaskModel::CancellableRole).toBool(), false);
+}
+
+void ModelTests::taskModelReportsRunningJobText() {
+    TaskModel model;
+    QCOMPARE(model.runningJobText(), QString());
+
+    model.addOrUpdate(QStringLiteral("job-1"), QStringLiteral("Acquire image"),
+                      QJsonObject{{QStringLiteral("status"), QStringLiteral("running")},
+                                  {QStringLiteral("completed_bytes"), 50},
+                                  {QStringLiteral("total_bytes"), 100}});
+    QCOMPARE(model.runningJobText(), QStringLiteral("Acquire image running · 50%"));
+
+    model.addOrUpdate(QStringLiteral("job-1"), QStringLiteral("Acquire image"),
+                      QJsonObject{{QStringLiteral("status"), QStringLiteral("succeeded")},
+                                  {QStringLiteral("completed_bytes"), 100},
+                                  {QStringLiteral("total_bytes"), 100}});
+    QCOMPARE(model.runningJobText(), QString());
+
+    model.addOrUpdate(QStringLiteral("job-2"), QStringLiteral("Verify image"),
+                      QJsonObject{{QStringLiteral("status"), QStringLiteral("pending")}});
+    QCOMPARE(model.runningJobText(), QString());
+}
+
+void ModelTests::windowShowsRunningJobAndReadOnlySource() {
+    AppController controller;
+    MainWindow window(&controller);
+
+    QCOMPARE(window.findChildren<QStatusBar *>().size(), 1);
+    auto *source = window.findChild<QLabel *>(QStringLiteral("sourceReadOnly"));
+    QVERIFY(source != nullptr);
+    QCOMPARE(source->text(), QStringLiteral("Source: read-only"));
+
+    controller.taskModel()->addOrUpdate(
+        QStringLiteral("job-1"), QStringLiteral("Acquire image"),
+        QJsonObject{{QStringLiteral("status"), QStringLiteral("running")},
+                    {QStringLiteral("completed_bytes"), 62},
+                    {QStringLiteral("total_bytes"), 100}});
+    QCOMPARE(window.statusBar()->currentMessage(),
+             QStringLiteral("Acquire image running · 62%"));
+
+    controller.taskModel()->addOrUpdate(
+        QStringLiteral("job-1"), QStringLiteral("Acquire image"),
+        QJsonObject{{QStringLiteral("status"), QStringLiteral("succeeded")},
+                    {QStringLiteral("completed_bytes"), 100},
+                    {QStringLiteral("total_bytes"), 100}});
+    QCOMPARE(window.statusBar()->currentMessage(), controller.statusText());
 }
 
 void ModelTests::viewerRendersHexRows() {

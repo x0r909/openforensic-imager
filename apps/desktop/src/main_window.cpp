@@ -2,6 +2,7 @@
 
 #include <QAction>
 #include <QFileDialog>
+#include <QLabel>
 #include <QMenuBar>
 #include <QQuickWidget>
 #include <QQmlContext>
@@ -34,10 +35,19 @@ MainWindow::MainWindow(AppController *controller, QWidget *parent)
     m_quick->setSource(QUrl(QStringLiteral("qrc:/qml/App.qml")));
     setCentralWidget(m_quick);
 
-    statusBar()->showMessage(m_controller->statusText());
-    connect(m_controller, &AppController::statusTextChanged, this, [this]() {
-        statusBar()->showMessage(m_controller->statusText());
-    });
+    statusBar()->setFixedHeight(28);
+    auto *readOnly = new QLabel(QStringLiteral("Source: read-only"), this);
+    readOnly->setObjectName(QStringLiteral("sourceReadOnly"));
+    statusBar()->addPermanentWidget(readOnly);
+
+    const auto refreshStatus = [this]() {
+        const QString job = m_controller->taskModel()->runningJobText();
+        statusBar()->showMessage(job.isEmpty() ? m_controller->statusText() : job);
+    };
+    connect(m_controller, &AppController::statusTextChanged, this, refreshStatus);
+    connect(m_controller->taskModel(), &TaskModel::runningJobChanged, this,
+            refreshStatus);
+    refreshStatus();
     connect(m_controller, &AppController::errorRaised, this,
             [this](const QString &message) {
                 statusBar()->showMessage(message, 8000);
@@ -164,6 +174,7 @@ void MainWindow::buildMenus() {
 
     QToolBar *toolbar = addToolBar(QStringLiteral("Main"));
     toolbar->setMovable(false);
+    toolbar->setFixedHeight(44);
     toolbar->setToolButtonStyle(Qt::ToolButtonTextOnly);
     toolbar->addAction(addImage);
     toolbar->addSeparator();

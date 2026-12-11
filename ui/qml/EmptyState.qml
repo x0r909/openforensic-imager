@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 
 Item {
@@ -19,9 +18,10 @@ Item {
         Text {
             Layout.fillWidth: true
             text: root.title
+            textFormat: Text.PlainText
             color: root.theme.text
             font.family: root.theme.uiFont
-            font.pixelSize: 16
+            font.pixelSize: root.theme.fontSection
             font.weight: Font.DemiBold
             wrapMode: Text.WordWrap
         }
@@ -29,37 +29,21 @@ Item {
         Text {
             Layout.fillWidth: true
             text: root.body
+            textFormat: Text.PlainText
             color: root.theme.textMuted
             font.family: root.theme.uiFont
-            font.pixelSize: 13
+            font.pixelSize: root.theme.fontBody
             wrapMode: Text.WordWrap
             lineHeight: 1.35
         }
 
-        Button {
-            id: actionButton
+        AppButton {
             visible: root.actionText.length > 0
             text: root.actionText
+            variant: "primary"
+            theme: root.theme
             onClicked: root.actionTriggered()
-            Accessible.name: root.actionText
             Accessible.description: root.body
-            Layout.preferredHeight: root.theme.controlHeight
-            padding: root.theme.space3
-            background: Rectangle {
-                radius: root.theme.radius
-                color: actionButton.hovered ? Qt.darker(root.theme.accent, 1.12) : root.theme.accent
-                border.color: root.theme.accent
-                border.width: 1
-            }
-            contentItem: Text {
-                text: actionButton.text
-                color: root.theme.accentContrast
-                font.family: root.theme.uiFont
-                font.pixelSize: 13
-                font.weight: Font.DemiBold
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
-            }
         }
     }
 }

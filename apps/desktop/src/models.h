@@ -158,6 +158,7 @@ private:
 
 class TaskModel : public QAbstractListModel {
     Q_OBJECT
+    Q_PROPERTY(QString runningJobText READ runningJobText NOTIFY runningJobChanged)
 
 public:
     enum Role {
@@ -178,8 +179,15 @@ public:
     void addOrUpdate(const QString &jobId, const QString &title,
                      const QJsonObject &snapshot);
     void removeCompleted();
+    /// Returns the first queued or running job as status-bar text, or empty.
+    QString runningJobText() const;
+
+signals:
+    void runningJobChanged();
 
 private:
+    void notifyRunningJobChanged(const QString &previousText);
+
     struct Row {
         QString jobId;
         QString title;

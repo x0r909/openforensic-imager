@@ -147,7 +147,7 @@ private:
     quint64 m_currentFilesystemOffset = 0;
     quint64 m_currentDirectoryInode = 0;
     QList<quint64> m_directoryStack;
-    QString m_statusText = QStringLiteral("No evidence loaded");
+    QString m_statusText = QStringLiteral("Ready.");
     QString m_caseDatabasePath;
     QString m_caseId;
     QString m_evidenceDescription;

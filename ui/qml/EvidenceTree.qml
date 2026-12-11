@@ -14,60 +14,34 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: root.theme.space2
-        spacing: root.theme.space2
+        spacing: 0
 
-        RowLayout {
+        PanelHeader {
+            objectName: "evidenceHeader"
             Layout.fillWidth: true
-            Layout.preferredHeight: root.theme.controlHeight
-            spacing: root.theme.space2
-
-            Text {
-                text: "Evidence"
-                color: root.theme.text
-                font.family: root.theme.uiFont
-                font.pixelSize: 14
-                font.weight: Font.DemiBold
-                Layout.fillWidth: true
-            }
-
-            Button {
-                id: addButton
-                text: "Add image"
-                onClicked: root.controller.addImage()
-                Accessible.name: "Add disk image"
-                Layout.preferredHeight: root.theme.controlHeight
-                padding: root.theme.space2
-                background: Rectangle {
-                    radius: root.theme.radius
-                    color: addButton.hovered ? Qt.darker(root.theme.accent, 1.12) : root.theme.accent
-                    border.color: root.theme.accent
-                    border.width: 1
-                }
-                contentItem: Text {
-                    text: addButton.text
-                    color: root.theme.accentContrast
-                    font.family: root.theme.uiFont
-                    font.pixelSize: 12
-                    font.weight: Font.DemiBold
-                }
-            }
+            theme: root.theme
+            title: "Evidence"
+            actionText: root.evidenceModel.evidenceCount > 0 ? "Add image" : ""
+            onActionTriggered: root.controller.addImage()
         }
 
-        Text {
+        EmptyState {
             visible: root.evidenceModel.evidenceCount === 0
             Layout.fillWidth: true
-            text: "No evidence added. Add a disk image to begin."
-            color: root.theme.textMuted
-            font.family: root.theme.uiFont
-            font.pixelSize: 12
-            wrapMode: Text.WordWrap
+            Layout.fillHeight: true
+            theme: root.theme
+            title: "No evidence added"
+            body: "Add a RAW/DD or E01 image to begin. Evidence is opened read-only."
+            actionText: "Add disk image"
+            onActionTriggered: root.controller.addImage()
         }
 
         ListView {
             id: list
+            visible: root.evidenceModel.evidenceCount > 0
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.margins: root.theme.space3
             clip: true
             model: root.evidenceModel
             focus: true
@@ -91,9 +65,18 @@ Rectangle {
                 Accessible.description: kind
 
                 background: Rectangle {
-                    color: ListView.isCurrentItem ? root.theme.raised : "transparent"
-                    border.width: ListView.isCurrentItem ? 1 : 0
-                    border.color: root.theme.accent
+                    color: ListView.isCurrentItem ? root.theme.selection
+                         : row.hovered ? root.theme.raised
+                         : "transparent"
+
+                    Rectangle {
+                        visible: ListView.isCurrentItem
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        width: 2
+                        color: root.theme.accent
+                    }
                 }
 
                 contentItem: RowLayout {
@@ -107,7 +90,7 @@ Rectangle {
                         text: row.expandable ? (row.expanded ? "▾" : "▸") : " "
                         color: root.theme.textMuted
                         font.family: root.theme.uiFont
-                        font.pixelSize: 12
+                        font.pixelSize: root.theme.fontBody
                         Layout.preferredWidth: 14
                         horizontalAlignment: Text.AlignHCenter
                     }
@@ -117,7 +100,7 @@ Rectangle {
                         textFormat: Text.PlainText
                         color: root.theme.text
                         font.family: root.theme.uiFont
-                        font.pixelSize: 12
+                        font.pixelSize: root.theme.fontBody
                         elide: Text.ElideRight
                         Layout.fillWidth: true
                     }
@@ -127,7 +110,7 @@ Rectangle {
                         textFormat: Text.PlainText
                         color: root.theme.textMuted
                         font.family: root.theme.uiFont
-                        font.pixelSize: 10
+                        font.pixelSize: root.theme.fontCaption
                         elide: Text.ElideRight
                         Layout.maximumWidth: 92
                     }
@@ -144,15 +127,6 @@ Rectangle {
 
                 onDoubleClicked: root.controller.activateNode(root.evidenceModel.nodeAt(index))
             }
-        }
-
-        Text {
-            Layout.fillWidth: true
-            text: "Select an image, partition, or filesystem node. Double-click a partition to browse."
-            color: root.theme.textMuted
-            font.family: root.theme.uiFont
-            font.pixelSize: 10
-            wrapMode: Text.WordWrap
         }
     }
 }
