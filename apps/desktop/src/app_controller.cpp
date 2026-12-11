@@ -205,16 +205,21 @@ void AppController::startVerification(const QString &imagePath) {
         emit errorRaised(QStringLiteral("Choose an image to verify."));
         return;
     }
-    QJsonObject expected;
-    if (!m_verificationExpectedSha256.isEmpty()) {
-        expected.insert(QStringLiteral("sha256"), m_verificationExpectedSha256);
+    if (m_verificationExpectedSha256.isEmpty()) {
+        emit errorRaised(QStringLiteral(
+            "Enter the expected SHA-256 digest before verifying an image."));
+        return;
     }
+    // Request only digests with an expected value: the service fails a
+    // verification whose algorithm has nothing to compare against.
+    const QJsonObject expected{
+        {QStringLiteral("sha256"), m_verificationExpectedSha256},
+    };
     QString error;
     QJsonObject request{
         {QStringLiteral("operation"), QStringLiteral("verification")},
         {QStringLiteral("path"), imagePath},
-        {QStringLiteral("algorithms"),
-         QJsonArray{QStringLiteral("sha256"), QStringLiteral("sha1")}},
+        {QStringLiteral("algorithms"), QJsonArray{QStringLiteral("sha256")}},
         {QStringLiteral("expected"), expected},
     };
     if (!m_reportsDirectory.isEmpty()) {
@@ -228,8 +233,8 @@ void AppController::startVerification(const QString &imagePath) {
         return;
     }
     trackJob(jobId,
-             {QStringLiteral("Verify image"), QStringLiteral("verification"), {}, imagePath,
-              0, 0, {}});
+             {QStringLiteral("Verify image"), QStringLiteral("verification"),
+              m_evidence.imageIdForPath(imagePath), imagePath, 0, 0, {}});
     setStatus(QStringLiteral("Verification running"));
 }
 
@@ -434,6 +439,10 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
     }
     m_pending.remove(jobId);
     if (status == QStringLiteral("failed")) {
+        // A failed verification proves nothing, so clear a stale Verified badge.
+        if (pending.operation == QStringLiteral("verification")) {
+            m_evidence.setVerification(pending.imageId, QStringLiteral("unverified"));
+        }
         emit errorRaised(snapshot.value(QStringLiteral("message")).toString());
         setStatus(QStringLiteral("Task failed"));
         return;
@@ -512,10 +521,14 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
     } else if (pending.operation == QStringLiteral("verification")) {
         const QJsonObject report = result.value(QStringLiteral("report")).toObject();
         const QJsonObject outcomes = report.value(QStringLiteral("outcomes")).toObject();
+        const QString state = verificationStateFromOutcomes(outcomes);
         QStringList parts;
+        bool mismatch = false;
         for (auto it = outcomes.begin(); it != outcomes.end(); ++it) {
             parts.append(it.key().toUpper() + QStringLiteral(": ")
                          + it.value().toString());
+            mismatch = mismatch
+                || (it.value().toString() == QStringLiteral("mismatch"));
         }
         m_properties.clear();
         m_properties.append(QStringLiteral("Verification"), QStringLiteral("Image"),
@@ -525,21 +538,17 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
             m_properties.append(QStringLiteral("Verification"), part.left(split),
                                 part.mid(split + 2));
         }
-        // A verification only reads as completed when every reported algorithm
-        // matched. A missing key, "not_available", or any other value must never
-        // be presented as success.
-        QString verdict = QStringLiteral("Verification completed");
-        for (auto it = outcomes.begin(); it != outcomes.end(); ++it) {
-            const QString value = it.value().toString();
-            if (value == QStringLiteral("mismatch")) {
-                verdict = QStringLiteral("Verification mismatch");
-                break;
-            }
-            if (value != QStringLiteral("match")) {
-                verdict = QStringLiteral("Verification not performed");
-            }
+        // Update the open image in place; the row keeps its expansion and selection.
+        m_evidence.setVerification(pending.imageId, state);
+        if (state == QStringLiteral("verified")) {
+            setStatus(QStringLiteral("Verification completed · Verified"));
+        } else if (state == QStringLiteral("partial")) {
+            setStatus(QStringLiteral("Verification partial"));
+        } else if (mismatch) {
+            setStatus(QStringLiteral("Verification mismatch"));
+        } else {
+            setStatus(QStringLiteral("Verification not performed"));
         }
-        setStatus(verdict);
     } else if (pending.operation == QStringLiteral("source_snapshot_for_case")) {
         const QJsonObject snapshot = result.value(QStringLiteral("source")).toObject();
         QString error;

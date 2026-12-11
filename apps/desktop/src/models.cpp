@@ -1,22 +1,59 @@
 #include "models.h"
 
 #include <QDateTime>
+#include <QFileInfo>
 #include <QLocale>
 #include <QTimeZone>
 
+#include <cmath>
+
 namespace {
 
+/// Decimal units, as the design writes sizes: a 512 GB drive reads `512 GB`
+/// rather than 476.8 GiB, and a whole value keeps no decimal.
 QString humanBytes(quint64 bytes) {
-    static const char *units[] = {"B", "KiB", "MiB", "GiB", "TiB"};
+    static const char *units[] = {"B", "KB", "MB", "GB", "TB"};
     double value = static_cast<double>(bytes);
     int unit = 0;
-    while (value >= 1024.0 && unit < 4) {
-        value /= 1024.0;
+    while (value >= 1000.0 && unit < 4) {
+        value /= 1000.0;
         unit++;
     }
-    return unit == 0
-        ? QString::number(bytes) + QStringLiteral(" B")
-        : QString::number(value, 'f', 1) + QLatin1Char(' ') + units[unit];
+    if (unit == 0) {
+        return QString::number(bytes) + QStringLiteral(" B");
+    }
+    double rounded = std::round(value * 10.0) / 10.0;
+    if (rounded >= 1000.0 && unit < 4) {
+        rounded /= 1000.0;
+        unit++;
+    }
+    if (rounded == std::round(rounded)) {
+        return QString::number(static_cast<quint64>(rounded)) + QLatin1Char(' ')
+            + units[unit];
+    }
+    return QString::number(rounded, 'f', 1) + QLatin1Char(' ') + units[unit];
+}
+
+QString formatLabel(const QString &format) {
+    const QString upper = format.trimmed().toUpper();
+    return upper == QStringLiteral("EWF1_E01") || upper == QStringLiteral("EWF1E01")
+        ? QStringLiteral("EWF1")
+        : upper;
+}
+
+QString verificationText(const QString &state) {
+    if (state == QStringLiteral("verified")) {
+        return QStringLiteral("Verified");
+    }
+    if (state == QStringLiteral("partial")) {
+        return QStringLiteral("Partial");
+    }
+    return state.isEmpty() ? QString() : QStringLiteral("Unverified");
+}
+
+bool isVerificationState(const QString &state) {
+    return state == QStringLiteral("verified") || state == QStringLiteral("partial")
+        || state == QStringLiteral("unverified");
 }
 
 QString objectType(quint32 metadataType) {
@@ -52,6 +89,33 @@ QString timestampValue(const QJsonValue &value) {
 
 } // namespace
 
+QString verificationStateFromOutcomes(const QJsonObject &outcomes) {
+    if (outcomes.isEmpty()) {
+        return QStringLiteral("unverified");
+    }
+    bool allMatched = true;
+    bool anyMatched = false;
+    bool anyFailed = false;
+    for (auto it = outcomes.begin(); it != outcomes.end(); ++it) {
+        const QString outcome = it.value().toString();
+        if (outcome == QStringLiteral("match")) {
+            anyMatched = true;
+        } else {
+            allMatched = false;
+            if (outcome != QStringLiteral("not_available")) {
+                anyFailed = true;
+            }
+        }
+    }
+    if (allMatched) {
+        return QStringLiteral("verified");
+    }
+    if (anyFailed) {
+        return QStringLiteral("unverified");
+    }
+    return anyMatched ? QStringLiteral("partial") : QStringLiteral("unverified");
+}
+
 EvidenceTreeModel::EvidenceTreeModel(QObject *parent) : QAbstractListModel(parent) {}
 
 int EvidenceTreeModel::rowCount(const QModelIndex &parent) const {
@@ -70,6 +134,9 @@ QVariant EvidenceTreeModel::data(const QModelIndex &index, int role) const {
     case ExpandableRole: return node.expandable;
     case ExpandedRole: return node.expanded;
     case NodeIdRole: return node.id;
+    case SecondaryRole: return node.secondary;
+    case VerificationRole: return verificationText(node.verification);
+    case VerificationToneRole: return node.verification;
     default: return {};
     }
 }
@@ -82,6 +149,9 @@ QHash<int, QByteArray> EvidenceTreeModel::roleNames() const {
         {ExpandableRole, "expandable"},
         {ExpandedRole, "expanded"},
         {NodeIdRole, "nodeId"},
+        {SecondaryRole, "secondary"},
+        {VerificationRole, "verification"},
+        {VerificationToneRole, "verificationTone"},
     };
 }
 
@@ -136,11 +206,20 @@ void EvidenceTreeModel::setImages(const QJsonArray &images) {
         Node node;
         node.id = object.value(QStringLiteral("id")).toString();
         node.name = object.value(QStringLiteral("name")).toString();
-        node.kind = object.value(QStringLiteral("format")).toString().toUpper();
+        node.kind = formatLabel(object.value(QStringLiteral("format")).toString());
+        const quint64 length =
+            object.value(QStringLiteral("length")).toVariant().toULongLong();
+        node.secondary = node.kind;
+        if (length > 0) {
+            node.secondary = node.kind.isEmpty()
+                ? humanBytes(length)
+                : node.kind + QStringLiteral(" · ") + humanBytes(length);
+        }
         node.depth = 0;
         node.expandable = true;
         node.expanded = true;
         node.image = true;
+        node.verification = QStringLiteral("unverified");
         node.path = object.value(QStringLiteral("path")).toString();
         node.payload = object;
         m_nodes.append(node);
@@ -173,6 +252,7 @@ void EvidenceTreeModel::setPartitions(const QString &imageId, const QJsonArray &
             node.name = QStringLiteral("Partition");
         }
         node.kind = humanBytes(object.value(QStringLiteral("length_bytes")).toVariant().toULongLong());
+        node.secondary = node.kind;
         node.depth = 1;
         node.expandable = true;
         node.partition = true;
@@ -199,6 +279,7 @@ void EvidenceTreeModel::setFilesystem(const QString &imageId, const QJsonObject 
     node.parentId = imageId;
     node.name = QStringLiteral("Filesystem");
     node.kind = filesystem.value(QStringLiteral("kind")).toString();
+    node.secondary = node.kind;
     node.depth = 1;
     node.path = filesystem.value(QStringLiteral("path")).toString();
     node.offset = filesystem.value(QStringLiteral("offset_bytes")).toVariant().toULongLong();
@@ -233,6 +314,39 @@ int EvidenceTreeModel::indexOf(const QString &id) const {
         }
     }
     return -1;
+}
+
+QString EvidenceTreeModel::imageIdForPath(const QString &path) const {
+    const QString canonical = QFileInfo(path).canonicalFilePath();
+    if (canonical.isEmpty()) {
+        return {};
+    }
+    for (const Node &node : m_nodes) {
+        if (node.image && QFileInfo(node.path).canonicalFilePath() == canonical) {
+            return node.id;
+        }
+    }
+    return {};
+}
+
+void EvidenceTreeModel::setVerification(const QString &imageId, const QString &state) {
+    if (!isVerificationState(state)) {
+        return;
+    }
+    const int stored = indexOf(imageId);
+    if (stored < 0 || !m_nodes.at(stored).image
+        || m_nodes.at(stored).verification == state) {
+        return;
+    }
+    m_nodes[stored].verification = state;
+    for (int row = 0; row < m_visible.size(); ++row) {
+        if (m_visible.at(row).id == imageId) {
+            const QModelIndex changed = index(row, 0);
+            emit dataChanged(changed, changed,
+                             {VerificationRole, VerificationToneRole});
+            return;
+        }
+    }
 }
 
 FileListModel::FileListModel(QObject *parent) : QAbstractListModel(parent) {}

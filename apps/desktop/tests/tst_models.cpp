@@ -1,3 +1,4 @@
+#include <QCryptographicHash>
 #include <QFile>
 #include <QJsonArray>
 #include <QLabel>
@@ -18,6 +19,10 @@ class ModelTests : public QObject {
 
 private slots:
     void evidenceTreeStartsEmpty();
+    void evidenceTreeShowsImageIdentity();
+    void evidenceVerificationTransitions();
+    void verificationOutcomesMapToBadgeStates();
+    void verificationUpdatesOpenEvidenceBadge();
     void evidenceTreeHidesCollapsedChildren();
     void evidenceTreeShowsPartitionsAndFilesystem();
     void fileListFormatsEntries();
@@ -36,6 +41,145 @@ void ModelTests::evidenceTreeStartsEmpty() {
     EvidenceTreeModel model;
     QCOMPARE(model.rowCount(), 0);
     QCOMPARE(model.evidenceCount(), 0);
+}
+
+void ModelTests::evidenceTreeShowsImageIdentity() {
+    EvidenceTreeModel model;
+    model.setImages(
+        {QJsonObject{{QStringLiteral("id"), QStringLiteral("image-raw")},
+                     {QStringLiteral("name"), QStringLiteral("ws01-cdrive.raw")},
+                     {QStringLiteral("format"), QStringLiteral("raw")},
+                     {QStringLiteral("path"), QStringLiteral("/evidence/ws01-cdrive.raw")},
+                     {QStringLiteral("length"), Q_INT64_C(512000000000)}},
+         QJsonObject{{QStringLiteral("id"), QStringLiteral("image-ewf")},
+                     {QStringLiteral("name"), QStringLiteral("ws01-ddrive.E01")},
+                     {QStringLiteral("format"), QStringLiteral("ewf1_e01")},
+                     {QStringLiteral("path"), QStringLiteral("/evidence/ws01-ddrive.E01")},
+                     {QStringLiteral("length"), Q_INT64_C(200000000000)}}});
+
+    QCOMPARE(model.rowCount(), 2);
+    QCOMPARE(model.data(model.index(0), EvidenceTreeModel::SecondaryRole).toString(),
+             QStringLiteral("RAW · 512 GB"));
+    QCOMPARE(model.data(model.index(1), EvidenceTreeModel::SecondaryRole).toString(),
+             QStringLiteral("EWF1 · 200 GB"));
+    QCOMPARE(model.data(model.index(0), EvidenceTreeModel::VerificationRole).toString(),
+             QStringLiteral("Unverified"));
+    QCOMPARE(model.data(model.index(0), EvidenceTreeModel::VerificationToneRole).toString(),
+             QStringLiteral("unverified"));
+}
+
+void ModelTests::evidenceVerificationTransitions() {
+    EvidenceTreeModel model;
+    model.setImages({QJsonObject{{QStringLiteral("id"), QStringLiteral("image-1")},
+                                 {QStringLiteral("name"), QStringLiteral("disk.raw")},
+                                 {QStringLiteral("format"), QStringLiteral("raw")},
+                                 {QStringLiteral("path"), QStringLiteral("/tmp/disk.raw")},
+                                 {QStringLiteral("length"), Q_INT64_C(512000000)}}});
+    model.setPartitions(
+        QStringLiteral("image-1"),
+        {QJsonObject{{QStringLiteral("address"), 1},
+                     {QStringLiteral("description"), QStringLiteral("Linux")},
+                     {QStringLiteral("offset_bytes"), 1048576},
+                     {QStringLiteral("length_bytes"), 209715200},
+                     {QStringLiteral("allocated"), true}}});
+    QCOMPARE(model.rowCount(), 2);
+    QCOMPARE(model.data(model.index(1), EvidenceTreeModel::VerificationRole).toString(),
+             QString());
+
+    QSignalSpy resets(&model, &QAbstractItemModel::modelReset);
+    QSignalSpy changed(&model, &QAbstractItemModel::dataChanged);
+
+    model.setVerification(QStringLiteral("image-1"), QStringLiteral("partial"));
+    QCOMPARE(changed.count(), 1);
+    QCOMPARE(resets.count(), 0);
+    QCOMPARE(model.rowCount(), 2);
+    QCOMPARE(model.data(model.index(0), EvidenceTreeModel::VerificationRole).toString(),
+             QStringLiteral("Partial"));
+    QCOMPARE(model.data(model.index(0), EvidenceTreeModel::VerificationToneRole).toString(),
+             QStringLiteral("partial"));
+
+    model.setVerification(QStringLiteral("image-1"), QStringLiteral("verified"));
+    QCOMPARE(model.data(model.index(0), EvidenceTreeModel::VerificationRole).toString(),
+             QStringLiteral("Verified"));
+    QCOMPARE(model.data(model.index(0), EvidenceTreeModel::VerificationToneRole).toString(),
+             QStringLiteral("verified"));
+
+    model.setVerification(QStringLiteral("image-1"), QStringLiteral("unverified"));
+    QCOMPARE(model.data(model.index(0), EvidenceTreeModel::VerificationRole).toString(),
+             QStringLiteral("Unverified"));
+
+    // An unknown state is a programming error, not a badge the examiner sees.
+    model.setVerification(QStringLiteral("image-1"), QStringLiteral("bogus"));
+    QCOMPARE(model.data(model.index(0), EvidenceTreeModel::VerificationRole).toString(),
+             QStringLiteral("Unverified"));
+    QCOMPARE(changed.count(), 3);
+    QCOMPARE(resets.count(), 0);
+}
+
+void ModelTests::verificationOutcomesMapToBadgeStates() {
+    QCOMPARE(verificationStateFromOutcomes(
+                 QJsonObject{{QStringLiteral("sha256"), QStringLiteral("match")},
+                             {QStringLiteral("sha1"), QStringLiteral("match")}}),
+             QStringLiteral("verified"));
+    QCOMPARE(verificationStateFromOutcomes(
+                 QJsonObject{{QStringLiteral("sha256"), QStringLiteral("match")},
+                             {QStringLiteral("sha1"), QStringLiteral("not_available")}}),
+             QStringLiteral("partial"));
+    QCOMPARE(verificationStateFromOutcomes(
+                 QJsonObject{{QStringLiteral("sha256"), QStringLiteral("mismatch")}}),
+             QStringLiteral("unverified"));
+    QCOMPARE(verificationStateFromOutcomes(
+                 QJsonObject{{QStringLiteral("sha256"), QStringLiteral("match")},
+                             {QStringLiteral("sha1"), QStringLiteral("mismatch")}}),
+             QStringLiteral("unverified"));
+    QCOMPARE(verificationStateFromOutcomes(
+                 QJsonObject{{QStringLiteral("sha256"), QStringLiteral("not_available")}}),
+             QStringLiteral("unverified"));
+    QCOMPARE(verificationStateFromOutcomes(QJsonObject()), QStringLiteral("unverified"));
+}
+
+// The service fails a verification for a requested digest with no expected value.
+void ModelTests::verificationUpdatesOpenEvidenceBadge() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("ws01-cdrive.raw"));
+    const QByteArray image(512, 'A');
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write(image), qint64(image.size()));
+    file.close();
+
+    AppController controller;
+    MainWindow window(&controller);
+    EvidenceTreeModel *evidence = controller.evidenceModel();
+    evidence->setImages({QJsonObject{{QStringLiteral("id"), QStringLiteral("image-1")},
+                                     {QStringLiteral("name"), QStringLiteral("ws01-cdrive.raw")},
+                                     {QStringLiteral("format"), QStringLiteral("raw")},
+                                     {QStringLiteral("path"), path},
+                                     {QStringLiteral("length"), Q_INT64_C(512)}}});
+    QCOMPARE(evidence->data(evidence->index(0), EvidenceTreeModel::VerificationRole)
+                 .toString(),
+             QStringLiteral("Unverified"));
+
+    QSignalSpy resets(evidence, &QAbstractItemModel::modelReset);
+    QSignalSpy errors(&controller, &AppController::errorRaised);
+    controller.setVerificationExpectedSha256(QString::fromLatin1(
+        QCryptographicHash::hash(image, QCryptographicHash::Sha256).toHex()));
+    controller.startVerification(path);
+    QTRY_COMPARE_WITH_TIMEOUT(controller.statusText(),
+                              QStringLiteral("Verification completed · Verified"), 20000);
+
+    QCOMPARE(errors.count(), 0);
+    QCOMPARE(resets.count(), 0);
+    QCOMPARE(evidence->rowCount(), 1);
+    QCOMPARE(evidence->data(evidence->index(0), EvidenceTreeModel::VerificationRole)
+                 .toString(),
+             QStringLiteral("Verified"));
+    QCOMPARE(evidence->data(evidence->index(0), EvidenceTreeModel::VerificationToneRole)
+                 .toString(),
+             QStringLiteral("verified"));
+    QCOMPARE(window.statusBar()->currentMessage(),
+             QStringLiteral("Verification completed · Verified"));
 }
 
 void ModelTests::evidenceTreeHidesCollapsedChildren() {
@@ -258,7 +402,7 @@ void ModelTests::evidenceTextBindingsArePlainText() {
     const QRegularExpression textElement(QStringLiteral("Text\\s*\\{"));
     // Expand/collapse glyphs and other computed chrome are not evidence text.
     const QRegularExpression evidenceBinding(QStringLiteral(
-        "text:\\s*(row|propertyRow|model|entry)\\.(name|sizeText|typeText|metadataText|statusText|kind|group|key|value|provenance)\\b"));
+        "text:\\s*(row|propertyRow|model|entry)\\.(name|secondary|sizeText|typeText|metadataText|statusText|kind|group|key|value|provenance)\\b"));
 
     int checked = 0;
     for (const QString &path : sources) {
