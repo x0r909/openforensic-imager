@@ -43,6 +43,23 @@ set(OFI_APP_SOURCES
     src/main_window.cpp
     src/main_window.h)
 
+set(OFI_QML_RESOURCES
+    ../../ui/qml/App.qml
+    ../../ui/qml/CasePanel.qml
+    ../../ui/qml/EmptyState.qml
+    ../../ui/qml/EvidenceTree.qml
+    ../../ui/qml/FileList.qml
+    ../../ui/qml/PropertiesPanel.qml
+    ../../ui/qml/TaskPanel.qml
+    ../../ui/qml/Theme.qml
+    ../../ui/qml/AppButton.qml
+    ../../ui/qml/Badge.qml
+    ../../ui/qml/Callout.qml
+    ../../ui/qml/PanelHeader.qml
+    ../../ui/qml/SplitterHandle.qml
+    ../../ui/qml/ViewerTab.qml
+    ../../ui/qml/ViewerTabs.qml)
+
 qt_add_executable(openforensic-imager ${OFI_APP_SOURCES})
 
 target_include_directories(openforensic-imager PRIVATE
@@ -71,16 +88,7 @@ add_custom_command(TARGET openforensic-imager POST_BUILD
 qt_add_resources(openforensic-imager "qml"
     PREFIX "/qml"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/../../ui/qml"
-    FILES
-        ../../ui/qml/App.qml
-        ../../ui/qml/CasePanel.qml
-        ../../ui/qml/EmptyState.qml
-        ../../ui/qml/EvidenceTree.qml
-        ../../ui/qml/FileList.qml
-        ../../ui/qml/PropertiesPanel.qml
-        ../../ui/qml/TaskPanel.qml
-        ../../ui/qml/Theme.qml
-        ../../ui/qml/ViewerTabs.qml)
+    FILES ${OFI_QML_RESOURCES})
 
 add_executable(openforensic-imager-tests
     tests/tst_models.cpp
@@ -89,23 +97,16 @@ add_executable(openforensic-imager-tests
     src/models.cpp
     src/models.h
     src/app_controller.cpp
-    src/app_controller.h)
+    src/app_controller.h
+    src/main_window.cpp
+    src/main_window.h)
 
 # The tests assert on the shipped QML sources, so compile the same resource
 # set into the test binary under its own prefix.
 qt_add_resources(openforensic-imager-tests "qml"
     PREFIX "/qml"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/../../ui/qml"
-    FILES
-        ../../ui/qml/App.qml
-        ../../ui/qml/CasePanel.qml
-        ../../ui/qml/EmptyState.qml
-        ../../ui/qml/EvidenceTree.qml
-        ../../ui/qml/FileList.qml
-        ../../ui/qml/PropertiesPanel.qml
-        ../../ui/qml/TaskPanel.qml
-        ../../ui/qml/Theme.qml
-        ../../ui/qml/ViewerTabs.qml)
+    FILES ${OFI_QML_RESOURCES})
 
 target_include_directories(openforensic-imager-tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"

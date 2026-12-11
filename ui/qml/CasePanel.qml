@@ -116,45 +116,52 @@ Rectangle {
             Layout.fillWidth: true
             spacing: root.theme.space2
 
-            Button {
+            AppButton {
                 text: "Choose database"
+                theme: root.theme
                 onClicked: root.controller.requestCaseDatabase()
                 Accessible.name: "Choose case database"
                 Layout.preferredHeight: root.theme.controlHeight
             }
-            Button {
+            AppButton {
                 text: "Choose destination"
+                theme: root.theme
                 onClicked: root.controller.requestAcquisitionDestination()
                 Accessible.name: "Choose acquisition destination"
                 Layout.preferredHeight: root.theme.controlHeight
             }
-            Button {
+            AppButton {
                 text: "Choose reports"
+                theme: root.theme
                 onClicked: root.controller.requestReportsDirectory()
                 Accessible.name: "Choose reports directory"
                 Layout.preferredHeight: root.theme.controlHeight
             }
             Item { Layout.fillWidth: true }
-            Button {
+            AppButton {
                 text: "Create case"
+                theme: root.theme
                 onClicked: root.controller.createCase()
                 Accessible.name: "Create case"
                 Layout.preferredHeight: root.theme.controlHeight
             }
-            Button {
+            AppButton {
                 text: "Add evidence"
+                theme: root.theme
                 onClicked: root.controller.addEvidenceToCase()
                 Accessible.name: "Add selected evidence to case"
                 Layout.preferredHeight: root.theme.controlHeight
             }
-            Button {
+            AppButton {
                 text: "Acquire"
+                theme: root.theme
                 onClicked: root.controller.requestAcquisitionSource()
                 Accessible.name: "Start acquisition"
                 Layout.preferredHeight: root.theme.controlHeight
             }
-            Button {
+            AppButton {
                 text: "Verify"
+                theme: root.theme
                 onClicked: root.controller.requestVerificationImage()
                 Accessible.name: "Verify image"
                 Layout.preferredHeight: root.theme.controlHeight

@@ -490,8 +490,29 @@ QHash<int, QByteArray> TaskModel::roleNames() const {
     };
 }
 
+QString TaskModel::runningJobText() const {
+    for (const Row &row : m_rows) {
+        if (row.status != QStringLiteral("running")) {
+            continue;
+        }
+        QString text = row.title + QStringLiteral(" running");
+        if (row.progress > 0.0) {
+            text += QStringLiteral(" · %1%").arg(qRound(row.progress * 100.0));
+        }
+        return text;
+    }
+    return {};
+}
+
+void TaskModel::notifyRunningJobChanged(const QString &previousText) {
+    if (previousText != runningJobText()) {
+        emit runningJobChanged();
+    }
+}
+
 void TaskModel::addOrUpdate(const QString &jobId, const QString &title,
                             const QJsonObject &snapshot) {
+    const QString previousJobText = runningJobText();
     const QString status = snapshot.value(QStringLiteral("status")).toString();
     const quint64 completed =
         snapshot.value(QStringLiteral("completed_bytes")).toVariant().toULongLong();
@@ -510,6 +531,7 @@ void TaskModel::addOrUpdate(const QString &jobId, const QString &title,
             m_rows[i].progress = progress;
             m_rows[i].cancellable = cancellable;
             emit dataChanged(index(i), index(i));
+            notifyRunningJobChanged(previousJobText);
             return;
         }
     }
@@ -523,9 +545,11 @@ void TaskModel::addOrUpdate(const QString &jobId, const QString &title,
     beginInsertRows({}, m_rows.size(), m_rows.size());
     m_rows.append(row);
     endInsertRows();
+    notifyRunningJobChanged(previousJobText);
 }
 
 void TaskModel::removeCompleted() {
+    const QString previousJobText = runningJobText();
     for (int i = m_rows.size() - 1; i >= 0; --i) {
         const QString &status = m_rows.at(i).status;
         if (status == QStringLiteral("succeeded")
@@ -537,6 +561,7 @@ void TaskModel::removeCompleted() {
             endRemoveRows();
         }
     }
+    notifyRunningJobChanged(previousJobText);
 }
 
 ViewerModel::ViewerModel(QObject *parent) : QObject(parent) {}

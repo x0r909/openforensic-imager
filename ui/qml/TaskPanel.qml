@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 
 Rectangle {
@@ -14,25 +13,34 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: root.theme.space2
-        spacing: root.theme.space2
+        spacing: 0
 
-        Text {
-            text: "Background tasks"
-            color: root.theme.text
-            font.family: root.theme.uiFont
-            font.pixelSize: 14
-            font.weight: Font.DemiBold
+        PanelHeader {
+            Layout.fillWidth: true
+            theme: root.theme
+            title: "Tasks"
+        }
+
+        EmptyState {
+            visible: root.taskModel.rowCount() === 0
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            theme: root.theme
+            title: "No background tasks"
+            body: "Acquisition, verification, and analysis jobs appear here."
         }
 
         ListView {
             id: list
+            visible: root.taskModel.rowCount() > 0
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.margins: root.theme.space3
             clip: true
             model: root.taskModel
             focus: true
             activeFocusOnTab: true
+            spacing: root.theme.space2
             Accessible.name: "Background tasks"
 
             delegate: Rectangle {
@@ -60,20 +68,22 @@ Rectangle {
                         spacing: 2
                         Text {
                             text: taskRow.title
+                            textFormat: Text.PlainText
                             color: root.theme.text
                             font.family: root.theme.uiFont
-                            font.pixelSize: 12
+                            font.pixelSize: root.theme.fontBody
                             font.weight: Font.Medium
                             elide: Text.ElideRight
                             Layout.fillWidth: true
                         }
                         Text {
                             text: taskRow.status + (taskRow.detail.length > 0 ? ": " + taskRow.detail : "")
+                            textFormat: Text.PlainText
                             color: taskRow.status === "failed" ? root.theme.error
                                    : taskRow.status === "partial" ? root.theme.accent
                                    : root.theme.textMuted
                             font.family: root.theme.uiFont
-                            font.pixelSize: 10
+                            font.pixelSize: root.theme.fontCaption
                             elide: Text.ElideRight
                             Layout.fillWidth: true
                         }
@@ -92,39 +102,16 @@ Rectangle {
                         }
                     }
 
-                    Button {
-                        id: cancelButton
+                    AppButton {
                         visible: taskRow.cancellable
                         text: "Cancel"
+                        variant: "secondary"
+                        theme: root.theme
                         onClicked: root.controller.cancelJob(taskRow.jobId)
                         Accessible.name: "Cancel task " + taskRow.title
-                        Layout.preferredHeight: root.theme.controlHeight
-                        padding: root.theme.space2
-                        background: Rectangle {
-                            radius: root.theme.radius
-                            color: cancelButton.hovered ? root.theme.raised : "transparent"
-                            border.color: root.theme.border
-                            border.width: 1
-                        }
-                        contentItem: Text {
-                            text: cancelButton.text
-                            color: root.theme.text
-                            font.family: root.theme.uiFont
-                            font.pixelSize: 11
-                        }
                     }
                 }
             }
-        }
-
-        Text {
-            visible: root.taskModel.rowCount() === 0
-            Layout.fillWidth: true
-            text: "No background tasks. Acquisition, verification, analysis, and extraction jobs appear here."
-            color: root.theme.textMuted
-            font.family: root.theme.uiFont
-            font.pixelSize: 11
-            wrapMode: Text.WordWrap
         }
     }
 }

@@ -6,7 +6,6 @@ import QtQuick.Layouts
 
 Rectangle {
     id: window
-    color: theme.background
 
     property var app
     property var evidenceModel
@@ -14,6 +13,12 @@ Rectangle {
     property var propertiesModel
     property var taskModel
     property var viewerModel
+    property var selectedNode: ({})
+
+    // The reference compact layout applies at the 960 minimum and just above.
+    readonly property bool compact: width <= 1120
+
+    color: appTheme.background
 
     Dialog {
         id: caseDialog
@@ -24,28 +29,29 @@ Rectangle {
         height: Math.min(window.height - 80, 520)
         anchors.centerIn: Overlay.overlay
         background: Rectangle {
-            color: theme.surface
-            border.color: theme.border
+            color: appTheme.surface
+            border.color: appTheme.border
             border.width: 1
-            radius: theme.radius
+            radius: appTheme.radius
+        }
+        Overlay.modal: Rectangle {
+            color: appTheme.overlay
         }
         contentItem: CasePanel {
-            theme: theme
+            theme: appTheme
             controller: window.app
         }
     }
 
     Theme {
-        id: theme
+        id: appTheme
         dark: window.app ? window.app.dark : false
     }
-
-    property var selectedNode: ({})
 
     Connections {
         target: window.app
         function onErrorRaised(message) {
-            errorBanner.text = message;
+            errorBanner.message = message;
             errorBanner.visible = true;
             errorTimer.restart();
         }
@@ -64,153 +70,214 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
 
-        Rectangle {
+        Callout {
             id: errorBanner
+            objectName: "errorBanner"
             visible: false
-            property string text: ""
+            property string message: ""
             Layout.fillWidth: true
-            Layout.preferredHeight: visible ? 38 : 0
-            color: theme.surface
-            border.color: theme.error
-            border.width: 1
-            Text {
-                anchors.fill: parent
-                anchors.margins: theme.space2
-                text: errorBanner.text
-                color: theme.error
-                font.family: theme.uiFont
-                font.pixelSize: 12
-                verticalAlignment: Text.AlignVCenter
-                elide: Text.ElideRight
-                Accessible.name: "Error: " + errorBanner.text
-            }
+            theme: appTheme
+            tone: "error"
+            title: "Error"
+            body: message
         }
 
         SplitView {
+            id: mainSplit
             Layout.fillWidth: true
             Layout.fillHeight: true
             orientation: Qt.Horizontal
+            handle: SplitterHandle {
+                theme: appTheme
+                vertical: false
+            }
 
             Rectangle {
-                SplitView.preferredWidth: 320
-                SplitView.minimumWidth: 240
-                color: theme.background
-                border.color: theme.borderSubtle
+                id: evidencePane
+                objectName: "evidencePane"
+                SplitView.preferredWidth: window.compact ? 240 : 300
+                SplitView.minimumWidth: 200
+                color: appTheme.background
+                border.color: appTheme.borderSubtle
                 border.width: 1
+                clip: true
 
                 EvidenceTree {
                     anchors.fill: parent
-                    theme: theme
+                    theme: appTheme
                     controller: window.app
                     evidenceModel: window.evidenceModel
                 }
             }
 
             SplitView {
+                id: centerPane
+                objectName: "centerPane"
                 SplitView.fillWidth: true
+                SplitView.minimumWidth: 320
                 orientation: Qt.Vertical
+                handle: SplitterHandle {
+                    theme: appTheme
+                    vertical: true
+                }
 
-                SplitView {
+                Rectangle {
+                    id: fileListPane
+                    objectName: "fileListPane"
                     SplitView.fillHeight: true
-                    SplitView.minimumHeight: 260
-                    orientation: Qt.Horizontal
+                    color: appTheme.background
+                    border.color: appTheme.borderSubtle
+                    border.width: 1
+                    clip: true
 
-                    Rectangle {
-                        SplitView.fillWidth: true
-                        SplitView.minimumWidth: 380
-                        color: theme.background
-                        border.color: theme.borderSubtle
-                        border.width: 1
-
-                        FileList {
-                            anchors.fill: parent
-                            theme: theme
-                            controller: window.app
-                            fileModel: window.fileModel
-                        }
-                    }
-
-                    Rectangle {
-                        SplitView.preferredWidth: 300
-                        SplitView.minimumWidth: 240
-                        color: theme.background
-                        border.color: theme.borderSubtle
-                        border.width: 1
-
-                        PropertiesPanel {
-                            anchors.fill: parent
-                            theme: theme
-                            propertiesModel: window.propertiesModel
-                        }
+                    FileList {
+                        anchors.fill: parent
+                        theme: appTheme
+                        controller: window.app
+                        fileModel: window.fileModel
                     }
                 }
 
-                SplitView {
-                    SplitView.preferredHeight: 300
-                    SplitView.minimumHeight: 180
-                    orientation: Qt.Horizontal
+                Rectangle {
+                    id: viewerPane
+                    objectName: "viewerPane"
+                    SplitView.preferredHeight: window.compact ? 240 : 300
+                    SplitView.minimumHeight: 160
+                    color: appTheme.background
+                    border.color: appTheme.borderSubtle
+                    border.width: 1
+                    clip: true
 
-                    Rectangle {
-                        SplitView.fillWidth: true
-                        color: theme.background
-                        border.color: theme.borderSubtle
-                        border.width: 1
-
-                        ViewerTabs {
-                            anchors.fill: parent
-                            theme: theme
-                            viewerModel: window.viewerModel
-                        }
+                    ViewerTabs {
+                        anchors.fill: parent
+                        theme: appTheme
+                        viewerModel: window.viewerModel
                     }
+                }
+            }
 
-                    Rectangle {
-                        SplitView.preferredWidth: 300
-                        SplitView.minimumWidth: 240
-                        color: theme.background
-                        border.color: theme.borderSubtle
-                        border.width: 1
+            SplitView {
+                id: railPane
+                objectName: "railPane"
+                SplitView.preferredWidth: window.compact ? 240 : 320
+                SplitView.minimumWidth: 200
+                orientation: Qt.Vertical
+                handle: SplitterHandle {
+                    theme: appTheme
+                    vertical: true
+                }
 
-                        TaskPanel {
-                            anchors.fill: parent
-                            theme: theme
-                            controller: window.app
-                            taskModel: window.taskModel
-                        }
+                Rectangle {
+                    id: propertiesPane
+                    objectName: "propertiesPane"
+                    SplitView.fillHeight: true
+                    color: appTheme.background
+                    border.color: appTheme.borderSubtle
+                    border.width: 1
+                    clip: true
+
+                    PropertiesPanel {
+                        anchors.fill: parent
+                        theme: appTheme
+                        propertiesModel: window.propertiesModel
+                    }
+                }
+
+                Rectangle {
+                    id: tasksPane
+                    objectName: "tasksPane"
+                    SplitView.preferredHeight: window.compact ? 200 : 300
+                    SplitView.minimumHeight: 140
+                    color: appTheme.background
+                    border.color: appTheme.borderSubtle
+                    border.width: 1
+                    clip: true
+
+                    TaskPanel {
+                        anchors.fill: parent
+                        theme: appTheme
+                        controller: window.app
+                        taskModel: window.taskModel
                     }
                 }
             }
         }
+    }
 
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 30
-            color: theme.surface
-            border.color: theme.borderSubtle
-            border.width: 1
+    Item {
+        id: dragLayer
+        anchors.fill: parent
+        z: 10
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: theme.space3
-                anchors.rightMargin: theme.space3
-                spacing: theme.space3
+        SplitterHandle {
+            id: evidenceDrag
+            objectName: "evidenceDrag"
+            theme: appTheme
+            vertical: false
+            x: evidencePane.width - width / 2
+            y: mainSplit.y
+            width: 12
+            height: mainSplit.height
+            property real startWidth: 0
+            onDragStarted: startWidth = evidencePane.width
+            onDragged: (delta) => {
+                const maximum = mainSplit.width - railPane.width - 320;
+                evidencePane.SplitView.preferredWidth =
+                    Math.max(200, Math.min(startWidth + delta, maximum));
+            }
+        }
 
-                Text {
-                    Layout.fillWidth: true
-                    text: window.app ? window.app.statusText : ""
-                    color: theme.textMuted
-                    font.family: theme.uiFont
-                    font.pixelSize: 11
-                    elide: Text.ElideRight
-                    Accessible.name: window.app ? "Status: " + window.app.statusText : "Status"
-                }
+        SplitterHandle {
+            id: railDrag
+            objectName: "railDrag"
+            theme: appTheme
+            vertical: false
+            x: evidencePane.width + centerPane.width - width / 2
+            y: mainSplit.y
+            width: 12
+            height: mainSplit.height
+            property real startWidth: 0
+            onDragStarted: startWidth = railPane.width
+            onDragged: (delta) => {
+                const maximum = mainSplit.width - evidencePane.width - 320;
+                railPane.SplitView.preferredWidth =
+                    Math.max(200, Math.min(startWidth - delta, maximum));
+            }
+        }
 
-                Text {
-                    text: "Source: read-only"
-                    color: theme.success
-                    font.family: theme.uiFont
-                    font.pixelSize: 11
-                    font.weight: Font.Medium
-                }
+        SplitterHandle {
+            id: viewerDrag
+            objectName: "viewerDrag"
+            theme: appTheme
+            vertical: true
+            x: centerPane.x
+            y: mainSplit.y + fileListPane.height - height / 2
+            width: centerPane.width
+            height: 12
+            property real startHeight: 0
+            onDragStarted: startHeight = viewerPane.height
+            onDragged: (delta) => {
+                const maximum = centerPane.height - 160;
+                viewerPane.SplitView.preferredHeight =
+                    Math.max(160, Math.min(startHeight - delta, maximum));
+            }
+        }
+
+        SplitterHandle {
+            id: tasksDrag
+            objectName: "tasksDrag"
+            theme: appTheme
+            vertical: true
+            x: railPane.x
+            y: mainSplit.y + propertiesPane.height - height / 2
+            width: railPane.width
+            height: 12
+            property real startHeight: 0
+            onDragStarted: startHeight = tasksPane.height
+            onDragged: (delta) => {
+                const maximum = railPane.height - 160;
+                tasksPane.SplitView.preferredHeight =
+                    Math.max(140, Math.min(startHeight - delta, maximum));
             }
         }
     }

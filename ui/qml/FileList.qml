@@ -14,66 +14,66 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: root.theme.space2
         spacing: 0
-
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.preferredHeight: root.theme.controlHeight
-            spacing: root.theme.space2
-
-            Button {
-                id: upButton
-                text: "Up"
-                enabled: root.controller.canNavigateUp
-                onClicked: root.controller.navigateUp()
-                Accessible.name: "Go to parent directory"
-                Layout.preferredHeight: root.theme.controlHeight
-                padding: root.theme.space2
-                background: Rectangle {
-                    radius: root.theme.radius
-                    color: upButton.hovered ? root.theme.raised : "transparent"
-                    border.color: root.theme.border
-                    border.width: 1
-                }
-                contentItem: Text {
-                    text: upButton.text
-                    color: root.theme.text
-                    font.family: root.theme.uiFont
-                    font.pixelSize: 12
-                }
-            }
-
-            Text {
-                Layout.fillWidth: true
-                text: root.fileModel.locationLabel
-                color: root.theme.textMuted
-                font.family: root.theme.uiFont
-                font.pixelSize: 11
-                elide: Text.ElideMiddle
-            }
-        }
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 1
-            color: root.theme.borderSubtle
+            Layout.preferredHeight: root.theme.panelHeaderHeight
+            color: root.theme.surfaceMuted
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 1
+                color: root.theme.borderSubtle
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: root.theme.space3
+                anchors.rightMargin: root.theme.space3
+                spacing: root.theme.space2
+
+                AppButton {
+                    text: "Up"
+                    variant: "secondary"
+                    theme: root.theme
+                    enabled: root.controller.canNavigateUp
+                    onClicked: root.controller.navigateUp()
+                    Accessible.name: "Go to parent directory"
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: root.fileModel.locationLabel
+                    textFormat: Text.PlainText
+                    color: root.theme.textMuted
+                    font.family: root.theme.uiFont
+                    font.pixelSize: root.theme.fontCaption
+                    elide: Text.ElideMiddle
+                }
+            }
         }
 
         Row {
             id: header
             Layout.fillWidth: true
-            Layout.preferredHeight: 26
+            Layout.preferredHeight: root.theme.tableHeaderHeight
+            Layout.leftMargin: root.theme.space3
+            Layout.rightMargin: root.theme.space3
             visible: root.fileModel.rowCount() > 0
-            Text { width: header.width * 0.42; text: "Name"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: 11; font.weight: Font.Medium; leftPadding: root.theme.space2; elide: Text.ElideRight }
-            Text { width: header.width * 0.12; text: "Size"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: 11; font.weight: Font.Medium; elide: Text.ElideRight }
-            Text { width: header.width * 0.16; text: "Type"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: 11; font.weight: Font.Medium; elide: Text.ElideRight }
-            Text { width: header.width * 0.16; text: "Metadata"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: 11; font.weight: Font.Medium; elide: Text.ElideRight }
-            Text { width: header.width * 0.14; text: "Status"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: 11; font.weight: Font.Medium; elide: Text.ElideRight }
+            Text { width: header.width * 0.40; text: "Name"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
+            Text { width: header.width * 0.10; text: "Size"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
+            Text { width: header.width * 0.14; text: "Type"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
+            Text { width: header.width * 0.22; text: "Metadata"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
+            Text { width: header.width * 0.14; text: "Status"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
         }
 
         Rectangle {
             Layout.fillWidth: true
+            Layout.leftMargin: root.theme.space3
+            Layout.rightMargin: root.theme.space3
             Layout.preferredHeight: 1
             color: root.theme.borderSubtle
             visible: root.fileModel.rowCount() > 0
@@ -83,6 +83,7 @@ Rectangle {
             id: list
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.margins: root.theme.space3
             clip: true
             model: root.fileModel
             focus: true
@@ -103,22 +104,92 @@ Rectangle {
                 width: ListView.view.width
                 height: root.theme.rowHeight
                 padding: 0
+                hoverEnabled: true
                 Accessible.name: name
                 Accessible.description: typeText + ", " + statusText
 
                 background: Rectangle {
-                    color: ListView.isCurrentItem ? root.theme.raised : "transparent"
-                    border.width: ListView.isCurrentItem ? 1 : 0
-                    border.color: root.theme.accent
+                    color: ListView.isCurrentItem ? root.theme.selection
+                         : row.hovered ? root.theme.raised
+                         : "transparent"
+
+                    Rectangle {
+                        visible: ListView.isCurrentItem
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        width: 2
+                        color: root.theme.accent
+                    }
                 }
 
                 contentItem: Row {
                     width: parent.width
-                    Text { width: parent.width * 0.42; text: row.name; textFormat: Text.PlainText; color: root.theme.text; font.family: root.theme.uiFont; font.pixelSize: 12; leftPadding: root.theme.space2; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter }
-                    Text { width: parent.width * 0.12; text: row.sizeText; textFormat: Text.PlainText; color: root.theme.textMuted; font.family: root.theme.monoFont; font.pixelSize: 11; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter }
-                    Text { width: parent.width * 0.16; text: row.typeText; textFormat: Text.PlainText; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: 11; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter }
-                    Text { width: parent.width * 0.16; text: row.metadataText; textFormat: Text.PlainText; color: root.theme.textMuted; font.family: root.theme.monoFont; font.pixelSize: 11; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter }
-                    Text { width: parent.width * 0.14; text: row.statusText; textFormat: Text.PlainText; color: row.deleted ? root.theme.error : root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: 11; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter }
+                    Text {
+                        width: parent.width * 0.40
+                        text: row.name
+                        textFormat: Text.PlainText
+                        color: root.theme.text
+                        font.family: root.theme.uiFont
+                        font.pixelSize: root.theme.fontBody
+                        leftPadding: root.theme.space2
+                        elide: Text.ElideRight
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Text {
+                        width: parent.width * 0.10
+                        text: row.sizeText
+                        textFormat: Text.PlainText
+                        color: root.theme.textMuted
+                        font.family: root.theme.monoFont
+                        font.pixelSize: root.theme.fontCaption
+                        elide: Text.ElideRight
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Text {
+                        width: parent.width * 0.14
+                        text: row.typeText
+                        textFormat: Text.PlainText
+                        color: root.theme.textMuted
+                        font.family: root.theme.uiFont
+                        font.pixelSize: root.theme.fontCaption
+                        elide: Text.ElideRight
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Text {
+                        width: parent.width * 0.22
+                        text: row.metadataText
+                        textFormat: Text.PlainText
+                        color: root.theme.textMuted
+                        font.family: root.theme.monoFont
+                        font.pixelSize: root.theme.fontCaption
+                        elide: Text.ElideRight
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Item {
+                        width: parent.width * 0.14
+                        height: parent.height
+                        anchors.verticalCenter: parent.verticalCenter
+
+                        Badge {
+                            visible: row.deleted
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            theme: root.theme
+                            text: "Deleted"
+                            tone: "deleted"
+                        }
+                        Text {
+                            visible: !row.deleted
+                            text: row.statusText
+                            textFormat: Text.PlainText
+                            color: root.theme.textMuted
+                            font.family: root.theme.uiFont
+                            font.pixelSize: root.theme.fontCaption
+                            elide: Text.ElideRight
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
                 }
 
                 onClicked: {
@@ -135,7 +206,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             theme: root.theme
-            title: root.fileModel.loading ? "Loading directory" : "No directory selected"
+            title: root.fileModel.loading ? "Loading directory" : "No filesystem selected"
             body: root.fileModel.emptyMessage
             actionText: "Add disk image"
             onActionTriggered: root.controller.addImage()
