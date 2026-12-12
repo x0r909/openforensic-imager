@@ -26,6 +26,116 @@ QString writeRawImage(const QTemporaryDir &directory, const QByteArray &bytes) {
     return path;
 }
 
+/// Records the requests the desktop app submits and lets the test decide when a
+/// job reaches a terminal state, so the file panel is exercised without the
+/// native service.
+class FakeBackend : public JobBackend {
+public:
+    QString submit(const QJsonObject &request, QString *error) override {
+        if (failSubmit) {
+            if (error != nullptr) {
+                *error = QStringLiteral("Native service unavailable");
+            }
+            return {};
+        }
+        const QString jobId = QStringLiteral("job-%1").arg(++m_next);
+        m_requests.insert(jobId, request);
+        m_order.append(jobId);
+        return jobId;
+    }
+
+    QJsonObject snapshot(const QString &jobId, QString *error) override {
+        Q_UNUSED(error);
+        const QJsonObject state = m_states.value(jobId);
+        if (state.isEmpty()) {
+            return {};
+        }
+        return QJsonObject{{QStringLiteral("body"), state}};
+    }
+
+    bool cancel(const QString &jobId) override {
+        Q_UNUSED(jobId);
+        return true;
+    }
+
+    QJsonObject createCase(const QJsonObject &request, QString *error) override {
+        Q_UNUSED(request);
+        Q_UNUSED(error);
+        return {};
+    }
+
+    QJsonObject addEvidence(const QJsonObject &request, QString *error) override {
+        Q_UNUSED(request);
+        Q_UNUSED(error);
+        return {};
+    }
+
+    bool isValid() const override { return true; }
+    QString errorString() const override { return {}; }
+
+    /// Moves `jobId` to a terminal state that the next poll reads.
+    void finish(const QString &jobId, const QString &status,
+                const QJsonObject &result = {}, const QString &message = {}) {
+        m_states.insert(jobId, QJsonObject{{QStringLiteral("status"), status},
+                                           {QStringLiteral("result"), result},
+                                           {QStringLiteral("message"), message}});
+    }
+
+    /// The job ids in submit order.
+    QStringList jobIds() const { return m_order; }
+    QJsonObject request(const QString &jobId) const { return m_requests.value(jobId); }
+    QString lastJobId() const { return m_order.isEmpty() ? QString() : m_order.last(); }
+    QString lastOperation() const {
+        return request(lastJobId()).value(QStringLiteral("operation")).toString();
+    }
+
+    bool failSubmit = false;
+
+private:
+    int m_next = 0;
+    QStringList m_order;
+    QHash<QString, QJsonObject> m_requests;
+    QHash<QString, QJsonObject> m_states;
+};
+
+/// The one evidence-tree node whose name matches, for tests that click a row.
+QVariantMap evidenceNode(EvidenceTreeModel *model, const QString &name) {
+    for (int row = 0; row < model->rowCount(); ++row) {
+        const QVariantMap node = model->nodeAt(row);
+        if (node.value(QStringLiteral("name")).toString() == name) {
+            return node;
+        }
+    }
+    return {};
+}
+
+QVariantMap evidencePartition(EvidenceTreeModel *model) {
+    for (int row = 0; row < model->rowCount(); ++row) {
+        const QVariantMap node = model->nodeAt(row);
+        if (node.value(QStringLiteral("partition")).toBool()) {
+            return node;
+        }
+    }
+    return {};
+}
+
+/// Seeds one image with one partition, as `image_identify` and
+/// `partition_analysis` leave the tree.
+void seedImageAndPartition(EvidenceTreeModel *evidence, const QString &path) {
+    evidence->setImages({QJsonObject{{QStringLiteral("id"), QStringLiteral("image-1")},
+                                     {QStringLiteral("name"), QStringLiteral("disk.raw")},
+                                     {QStringLiteral("format"), QStringLiteral("raw")},
+                                     {QStringLiteral("path"), path},
+                                     {QStringLiteral("length"), Q_INT64_C(512)}}});
+    evidence->setPartitions(
+        QStringLiteral("image-1"),
+        {QJsonObject{{QStringLiteral("address"), 1},
+                     {QStringLiteral("description"), QStringLiteral("Partition 1")},
+                     {QStringLiteral("offset_bytes"), 0},
+                     {QStringLiteral("length_bytes"), Q_INT64_C(512)},
+                     {QStringLiteral("allocated"), true}}});
+}
+
 } // namespace
 
 class ModelTests : public QObject {
@@ -47,6 +157,9 @@ private slots:
     void fileListReportsListingStates();
     void fileListBreadcrumbFollowsTheSelectedFilesystem();
     void fileListNamesTheOpenedPartition();
+    void filePanelRetriesTheFailedRequest();
+    void filePanelKeepsTheNewestRequest();
+    void filePanelReportsAnOpenThatNeverStarted();
     void propertiesExposeTimestampProvenance();
     void taskModelUpdatesProgress();
     void taskModelReportsRunningJobText();
@@ -457,35 +570,18 @@ void ModelTests::fileListBreadcrumbFollowsTheSelectedFilesystem() {
     const QString path = writeRawImage(directory, QByteArray(512, 'A'));
     QVERIFY(!path.isEmpty());
 
-    AppController controller;
+    FakeBackend backend;
+    AppController controller(&backend);
     EvidenceTreeModel *evidence = controller.evidenceModel();
-    evidence->setImages({QJsonObject{{QStringLiteral("id"), QStringLiteral("image-1")},
-                                     {QStringLiteral("name"), QStringLiteral("disk.raw")},
-                                     {QStringLiteral("format"), QStringLiteral("raw")},
-                                     {QStringLiteral("path"), path},
-                                     {QStringLiteral("length"), Q_INT64_C(512)}}});
-    evidence->setPartitions(
-        QStringLiteral("image-1"),
-        {QJsonObject{{QStringLiteral("address"), 1},
-                     {QStringLiteral("description"), QStringLiteral("Partition 1")},
-                     {QStringLiteral("offset_bytes"), Q_INT64_C(1048576)},
-                     {QStringLiteral("length_bytes"), Q_INT64_C(512)},
-                     {QStringLiteral("allocated"), true}}});
+    seedImageAndPartition(evidence, path);
     evidence->setFilesystem(
         QStringLiteral("image-1"), QStringLiteral("image-1:partition:1"),
         QJsonObject{{QStringLiteral("kind"), QStringLiteral("ntfs")},
                     {QStringLiteral("root_inode"), 5},
                     {QStringLiteral("path"), path},
-                    {QStringLiteral("offset_bytes"), Q_INT64_C(1048576)}});
+                    {QStringLiteral("offset_bytes"), 0}});
 
-    QVariantMap filesystem;
-    for (int row = 0; row < evidence->rowCount(); ++row) {
-        const QVariantMap node = evidence->nodeAt(row);
-        if (node.value(QStringLiteral("name")).toString()
-            == QStringLiteral("Filesystem")) {
-            filesystem = node;
-        }
-    }
+    const QVariantMap filesystem = evidenceNode(evidence, QStringLiteral("Filesystem"));
     QVERIFY(!filesystem.isEmpty());
     controller.activateNode(filesystem);
 
@@ -494,6 +590,11 @@ void ModelTests::fileListBreadcrumbFollowsTheSelectedFilesystem() {
     QCOMPARE(controller.fileModel()->breadcrumb(),
              QStringLiteral("disk.raw / Partition 1 (NTFS) / $Root"));
     QVERIFY(!controller.canNavigateUp());
+    QCOMPARE(backend.lastOperation(), QStringLiteral("filesystem_list"));
+
+    backend.finish(backend.lastJobId(), QStringLiteral("succeeded"),
+                   QJsonObject{{QStringLiteral("entries"), QJsonArray()}});
+    QTRY_VERIFY(controller.fileModel()->empty());
 
     controller.openFile(QVariantMap{{QStringLiteral("is_directory"), true},
                                     {QStringLiteral("name"), QStringLiteral("Users")},
@@ -514,45 +615,121 @@ void ModelTests::fileListNamesTheOpenedPartition() {
     const QString path = writeRawImage(directory, QByteArray(512, 'A'));
     QVERIFY(!path.isEmpty());
 
-    AppController controller;
+    FakeBackend backend;
+    AppController controller(&backend);
     EvidenceTreeModel *evidence = controller.evidenceModel();
-    evidence->setImages({QJsonObject{{QStringLiteral("id"), QStringLiteral("image-1")},
-                                     {QStringLiteral("name"), QStringLiteral("disk.raw")},
-                                     {QStringLiteral("format"), QStringLiteral("raw")},
-                                     {QStringLiteral("path"), path},
-                                     {QStringLiteral("length"), Q_INT64_C(512)}}});
-    // Zeros at the partition offset: the backend cannot read a filesystem here.
-    evidence->setPartitions(
-        QStringLiteral("image-1"),
-        {QJsonObject{{QStringLiteral("address"), 1},
-                     {QStringLiteral("description"), QStringLiteral("Partition 1")},
-                     {QStringLiteral("offset_bytes"), 0},
-                     {QStringLiteral("length_bytes"), Q_INT64_C(512)},
-                     {QStringLiteral("allocated"), true}}});
+    seedImageAndPartition(evidence, path);
 
-    QVariantMap partition;
-    for (int row = 0; row < evidence->rowCount(); ++row) {
-        const QVariantMap node = evidence->nodeAt(row);
-        if (node.value(QStringLiteral("partition")).toBool()) {
-            partition = node;
-        }
-    }
+    const QVariantMap partition = evidencePartition(evidence);
     QVERIFY(!partition.isEmpty());
-
     controller.activateNode(partition);
 
     // The trail names the partition as soon as it opens; the root crumb waits
     // for the kind the backend reports.
-    QCOMPARE(controller.fileModel()->breadcrumb(),
-             QStringLiteral("disk.raw / Partition 1"));
+    QCOMPARE(controller.fileModel()->breadcrumb(), QStringLiteral("disk.raw / Partition 1"));
     QVERIFY(controller.fileModel()->loading());
 
-    // A filesystem that cannot be read ends in the failed state with Retry,
-    // never a spinner with no next action.
-    QTRY_VERIFY_WITH_TIMEOUT(controller.fileModel()->failed(), 20000);
+    // The open names the image and its offset, which is what keys the partition.
+    QCOMPARE(backend.lastOperation(), QStringLiteral("filesystem_open"));
+    const QJsonObject request = backend.request(backend.lastJobId());
+    QCOMPARE(request.value(QStringLiteral("path")).toString(), path);
+    QCOMPARE(request.value(QStringLiteral("offset_bytes")).toVariant().toLongLong(), Q_INT64_C(0));
+}
+
+void ModelTests::filePanelRetriesTheFailedRequest() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = writeRawImage(directory, QByteArray(512, 'A'));
+    QVERIFY(!path.isEmpty());
+
+    FakeBackend backend;
+    AppController controller(&backend);
+    EvidenceTreeModel *evidence = controller.evidenceModel();
+    seedImageAndPartition(evidence, path);
+    QVERIFY(!evidencePartition(evidence).isEmpty());
+    controller.activateNode(evidencePartition(evidence));
+
+    backend.finish(backend.lastJobId(), QStringLiteral("failed"), {},
+                   QStringLiteral("No filesystem at offset 0"));
+    QTRY_VERIFY(controller.fileModel()->failed());
     QVERIFY(!controller.fileModel()->loading());
-    QCOMPARE(controller.fileModel()->breadcrumb(),
-             QStringLiteral("disk.raw / Partition 1"));
+    QVERIFY(controller.fileModel()->failedBeforeListing());
+    QCOMPARE(controller.fileModel()->failureMessage(),
+             QStringLiteral("No filesystem at offset 0"));
+    QCOMPARE(controller.fileModel()->breadcrumb(), QStringLiteral("disk.raw / Partition 1"));
+
+    // Retry re-runs the open that failed, not a listing of a filesystem that
+    // never opened.
+    controller.retryPanelRequest();
+    QCOMPARE(backend.jobIds().size(), 2);
+    QCOMPARE(backend.lastOperation(), QStringLiteral("filesystem_open"));
+    QCOMPARE(controller.fileModel()->breadcrumb(), QStringLiteral("disk.raw / Partition 1"));
+    QVERIFY(controller.fileModel()->loading());
+}
+
+void ModelTests::filePanelKeepsTheNewestRequest() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = writeRawImage(directory, QByteArray(512, 'A'));
+    QVERIFY(!path.isEmpty());
+
+    FakeBackend backend;
+    AppController controller(&backend);
+    EvidenceTreeModel *evidence = controller.evidenceModel();
+    seedImageAndPartition(evidence, path);
+
+    const QVariantMap partition = evidencePartition(evidence);
+    QVERIFY(!partition.isEmpty());
+    controller.activateNode(partition);
+    const QString staleJob = backend.lastJobId();
+    controller.activateNode(partition);
+    QCOMPARE(backend.jobIds().size(), 2);
+    QVERIFY(backend.lastJobId() != staleJob);
+
+    // The request the examiner replaced must not write into the panel.
+    backend.finish(staleJob, QStringLiteral("failed"), {},
+                   QStringLiteral("Replaced request"));
+    QTest::qWait(600);
+    QVERIFY(!controller.fileModel()->failed());
+    QVERIFY(controller.fileModel()->loading());
+
+    // The request they are waiting on still does.
+    backend.finish(backend.lastJobId(), QStringLiteral("failed"), {},
+                   QStringLiteral("Current request"));
+    QTRY_VERIFY(controller.fileModel()->failed());
+    QCOMPARE(controller.fileModel()->failureMessage(), QStringLiteral("Current request"));
+}
+
+void ModelTests::filePanelReportsAnOpenThatNeverStarted() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = writeRawImage(directory, QByteArray(512, 'A'));
+    QVERIFY(!path.isEmpty());
+
+    FakeBackend backend;
+    backend.failSubmit = true;
+    AppController controller(&backend);
+    EvidenceTreeModel *evidence = controller.evidenceModel();
+    seedImageAndPartition(evidence, path);
+
+    const QVariantMap partition = evidencePartition(evidence);
+    QVERIFY(!partition.isEmpty());
+    controller.activateNode(partition);
+
+    // A request that never reached the queue ends in the failed state, not a
+    // spinner, and keeps the trail that says which partition failed.
+    QVERIFY(controller.fileModel()->failed());
+    QVERIFY(controller.fileModel()->failedBeforeListing());
+    QCOMPARE(controller.fileModel()->failureMessage(),
+             QStringLiteral("Native service unavailable"));
+    QCOMPARE(controller.fileModel()->breadcrumb(), QStringLiteral("disk.raw / Partition 1"));
+
+    // Retry re-attempts it, so a service that comes back recovers the panel.
+    backend.failSubmit = false;
+    controller.retryPanelRequest();
+    QCOMPARE(backend.jobIds().size(), 1);
+    QCOMPARE(backend.lastOperation(), QStringLiteral("filesystem_open"));
+    QVERIFY(controller.fileModel()->loading());
 }
 
 void ModelTests::propertiesExposeTimestampProvenance() {

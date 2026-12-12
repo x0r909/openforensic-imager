@@ -12,11 +12,13 @@ Item {
     property bool busy: false
     /// "error" gives a failed panel the error tone the states matrix requires.
     property string tone: "default"
-    readonly property var tonePalette: root.tone === "error"
-        ? { title: root.theme.error, body: root.theme.error }
-        : { title: root.theme.text, body: root.theme.textMuted }
-    readonly property color titleColor: root.tonePalette.title
-    readonly property color bodyColor: root.tonePalette.body
+    /// The error tone colours title and body; the default tone dims the body.
+    function toneColor(muted) {
+        if (root.tone === "error") {
+            return root.theme.error;
+        }
+        return muted ? root.theme.textMuted : root.theme.text;
+    }
     signal actionTriggered()
 
     ColumnLayout {
@@ -29,7 +31,7 @@ Item {
             Layout.fillWidth: true
             text: root.title
             textFormat: Text.PlainText
-            color: root.titleColor
+            color: root.toneColor(false)
             font.family: root.theme.uiFont
             font.pixelSize: root.theme.fontSection
             font.weight: Font.DemiBold
@@ -41,7 +43,7 @@ Item {
             Layout.fillWidth: true
             text: root.body
             textFormat: Text.PlainText
-            color: root.bodyColor
+            color: root.toneColor(true)
             font.family: root.theme.uiFont
             font.pixelSize: root.theme.fontBody
             wrapMode: Text.WordWrap

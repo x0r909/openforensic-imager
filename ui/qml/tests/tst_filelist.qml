@@ -18,7 +18,7 @@ TestCase {
         property int upRequests: 0
         property int focusRequests: 0
         function navigateUp() { upRequests += 1 }
-        function retryListing() { retries += 1 }
+        function retryPanelRequest() { retries += 1 }
         function focusEvidence() { focusRequests += 1 }
         function addImage() {}
         function selectFile(entry) { selections += 1 }
@@ -28,6 +28,7 @@ TestCase {
     component MockFileModel: ListModel {
         property string breadcrumb: ""
         property string failureMessage: ""
+        property bool failedBeforeListing: false
         property bool loading: false
         property bool failed: false
         property bool empty: false
@@ -82,6 +83,7 @@ TestCase {
         fileModel.failed = false;
         fileModel.empty = rows.length === 0;
         fileModel.failureMessage = "";
+        fileModel.failedBeforeListing = false;
         for (let index = 0; index < rows.length; ++index) {
             fileModel.append(rows[index]);
         }
@@ -135,6 +137,13 @@ TestCase {
                 "ws01-cdrive.raw / Partition 1 (NTFS) / Users / examiner");
         compare(breadcrumb.elide, Text.ElideMiddle);
         compare(breadcrumb.Accessible.description,
+                "ws01-cdrive.raw / Partition 1 (NTFS) / Users / examiner");
+
+        // The tooltip redraws the same evidence text without parsing it.
+        const tip = findChild(breadcrumb, "breadcrumbTooltip");
+        verify(tip !== null, "missing breadcrumb tooltip");
+        compare(tip.contentItem.textFormat, Text.PlainText);
+        compare(tip.contentItem.text,
                 "ws01-cdrive.raw / Partition 1 (NTFS) / Users / examiner");
     }
 
@@ -194,7 +203,7 @@ TestCase {
     }
 
     function test_empty_loading_and_failed_states_name_the_next_action() {
-        // Failed: Retry re-lists the same directory.
+        // Failed: Retry re-runs the request that failed.
         let harness = makeList([]);
         harness.fileModel.failed = true;
         harness.fileModel.empty = false;
@@ -211,6 +220,14 @@ TestCase {
         mouseClick(findChild(state, "emptyAction"), 10, 10);
         wait(0);
         compare(harness.controller.retries, 1);
+
+        // A failure before any directory was read says so, instead of claiming
+        // a directory could not be read.
+        harness.fileModel.failedBeforeListing = true;
+        wait(0);
+        compare(state.title, "Partition could not be opened");
+        compare(state.actionText, "Retry");
+        harness.fileModel.failedBeforeListing = false;
 
         // Loading: the next action is Up once the listing finishes.
         harness.fileModel.failed = false;

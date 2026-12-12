@@ -6,6 +6,8 @@
 #include <QStringList>
 #include <QTimer>
 
+#include <memory>
+
 #include "abi_client.h"
 #include "models.h"
 
@@ -39,6 +41,9 @@ class AppController : public QObject {
 
 public:
     explicit AppController(QObject *parent = nullptr);
+    /// Runs against `backend` instead of creating a native one; the caller keeps
+    /// ownership and must outlive the controller.
+    explicit AppController(JobBackend *backend, QObject *parent = nullptr);
 
     EvidenceTreeModel *evidenceModel() { return &m_evidence; }
     FileListModel *fileModel() { return &m_files; }
@@ -76,7 +81,7 @@ public:
     Q_INVOKABLE void openFile(const QVariantMap &entry);
     Q_INVOKABLE void navigateUp();
     /// Re-runs the request whose failure the file panel shows, keeping the trail.
-    Q_INVOKABLE void retryListing();
+    Q_INVOKABLE void retryPanelRequest();
     /// Moves focus to the evidence tree so the examiner can choose a partition
     /// when the file list has nothing to offer.
     Q_INVOKABLE void focusEvidence();
@@ -130,16 +135,13 @@ private:
         QString partitionId;
     };
 
-    /// The panel request a failed file list re-runs; it always mirrors the
-    /// newest one, so a stale job cannot make the panel claim a failure.
-    struct RetryRequest {
-        enum class Kind { None, OpenFilesystem, ListDirectory };
-        Kind kind = Kind::None;
-        QString imageId;
-        QString partitionId;
-        QString path;
-        quint64 offset = 0;
-        quint64 inode = 0;
+    /// The file panel request Retry re-runs. It always mirrors the newest
+    /// request, and the job id keeps a job the examiner already replaced from
+    /// writing into the panel.
+    struct PanelRequest {
+        /// Empty when the submit itself failed, so no job may claim the panel.
+        QString jobId;
+        PendingJob job;
     };
 
     struct DirectoryLevel {
@@ -152,6 +154,9 @@ private:
     void handleJobUpdate(const QString &jobId, const QJsonObject &snapshot);
     void identifyImage(const QString &path);
     void analyzePartitions(const QString &imageId, const QString &path);
+    /// Opens `path` at `offset` under `imageId`, naming `partitionId` in the
+    /// evidence tree. A submit failure puts the panel in its failed state rather
+    /// than leaving it loading.
     void openFilesystem(const QString &imageId, const QString &partitionId,
                         const QString &path, quint64 offset);
     /// Leaves any previous filesystem and returns the file panel to its empty
@@ -161,11 +166,14 @@ private:
     void listDirectory(quint64 inode);
     /// The directory crumb naming the filesystem root: `$Root` for NTFS.
     QString rootCrumb() const;
+    /// Whether `jobId` is the request the file panel is waiting on.
+    bool isCurrentPanelRequest(const QString &jobId) const;
     void loadPreview(const QVariantMap &entry, const QString &tab);
     QString currentImageId() const;
     QString caseAuditPath() const;
 
-    AbiClient m_abi;
+    std::unique_ptr<AbiClient> m_ownedBackend;
+    JobBackend *m_backend = nullptr;
     EvidenceTreeModel m_evidence;
     FileListModel m_files;
     PropertiesModel m_properties;
@@ -173,7 +181,7 @@ private:
     ViewerModel m_viewer;
     QTimer m_pollTimer;
     QHash<QString, PendingJob> m_pending;
-    RetryRequest m_retry;
+    PanelRequest m_request;
     QString m_selectedImageId;
     QString m_selectedImagePath;
     QString m_currentFilesystemPath;

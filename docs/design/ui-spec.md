@@ -347,7 +347,8 @@ source read.` / `Next: note the unreadable ranges in the acquisition report.`
 partition to list its entries.`, `Load entries`); `Loading panel`
 (`Loading entries…` plus a static 4px indeterminate bar, with `Up`, or
 `Choose partition` when the root cannot go up); `Error banner` within
-a panel (`Directory could not be read.` with `Retry`, error tone); `File status
+a panel (`Directory could not be read.`, or `Partition could not be opened`
+when the filesystem never listed, with `Retry`, error tone); `File status
 and time provenance` — rows `pagefile.sys Allocated`, `shredded-notes.txt
 Deleted`, `IMG_2042.jpg Unknown metadata`, `0x1F40–0x2A00 Unreadable range`,
 then provenance samples `NTFS $STANDARD_INFORMATION (UTC)`, `FAT32 local time
@@ -395,7 +396,7 @@ steps.`
 | Acquisition | Cancelled | `Stopped by examiner at 38%`; staged data kept | muted | resume or discard |
 | Panel | Empty | `No entries` + next action | muted | contextual action |
 | Panel | Loading | `Loading entries…` + indeterminate bar | muted | `Up`; `Choose partition` at the root |
-| Panel | Failed | `Directory could not be read.` | error | `Retry` |
+| Panel | Failed | `Directory could not be read.`; `Partition could not be opened` before any listing | error | `Retry` |
 | File | Allocated | `Allocated` | text | — |
 | File | Deleted | `Deleted` badge | error | — |
 | File | Unknown metadata | `Unknown metadata` badge | muted | — |

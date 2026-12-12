@@ -23,11 +23,20 @@ QString partitionLabel(const QString &name, const QString &kind) {
 
 } // namespace
 
-AppController::AppController(QObject *parent) : QObject(parent) {
+AppController::AppController(QObject *parent) : AppController(nullptr, parent) {}
+
+AppController::AppController(JobBackend *backend, QObject *parent) : QObject(parent) {
+    if (backend != nullptr) {
+        m_backend = backend;
+    } else {
+        m_ownedBackend = std::make_unique<AbiClient>();
+        m_backend = m_ownedBackend.get();
+    }
     m_pollTimer.setInterval(250);
     connect(&m_pollTimer, &QTimer::timeout, this, &AppController::pollJobs);
-    if (!m_abi.isValid()) {
-        m_statusText = QStringLiteral("Native service unavailable: ") + m_abi.errorString();
+    if (!m_backend->isValid()) {
+        m_statusText = QStringLiteral("Native service unavailable: ")
+            + m_backend->errorString();
     }
 }
 
@@ -143,7 +152,7 @@ void AppController::createCase() {
     }
     const QString caseId = m_caseId;
     QString error;
-    const QJsonObject response = m_abi.createCase(
+    const QJsonObject response = m_backend->createCase(
         {{QStringLiteral("db_path"), m_caseDatabasePath},
          {QStringLiteral("id"), caseId},
          {QStringLiteral("title"), m_evidenceDescription.isEmpty()
@@ -167,7 +176,7 @@ void AppController::addEvidenceToCase() {
         return;
     }
     QString error;
-    const QString jobId = m_abi.submit(
+    const QString jobId = m_backend->submit(
         {{QStringLiteral("operation"), QStringLiteral("source_snapshot")},
          {QStringLiteral("path"), m_selectedImagePath}},
         &error);
@@ -206,7 +215,7 @@ void AppController::startAcquisition(const QString &sourcePath) {
         request.insert(QStringLiteral("reports_dir"), m_reportsDirectory);
         request.insert(QStringLiteral("report_base_name"), m_acquisitionBaseName);
     }
-    const QString jobId = m_abi.submit(request, &error);
+    const QString jobId = m_backend->submit(request, &error);
     if (jobId.isEmpty()) {
         emit errorRaised(error);
         return;
@@ -246,7 +255,7 @@ void AppController::startVerification(const QString &imagePath) {
         request.insert(QStringLiteral("report_base_name"),
                        QStringLiteral("verification"));
     }
-    const QString jobId = m_abi.submit(request, &error);
+    const QString jobId = m_backend->submit(request, &error);
     if (jobId.isEmpty()) {
         emit errorRaised(error);
         return;
@@ -282,7 +291,7 @@ void AppController::openImage(const QString &path) {
 
 void AppController::identifyImage(const QString &path) {
     QString error;
-    const QString jobId = m_abi.submit(
+    const QString jobId = m_backend->submit(
         {{QStringLiteral("operation"), QStringLiteral("image_identify")},
          {QStringLiteral("path"), path}},
         &error);
@@ -299,7 +308,7 @@ void AppController::identifyImage(const QString &path) {
 
 void AppController::analyzePartitions(const QString &imageId, const QString &path) {
     QString error;
-    const QString jobId = m_abi.submit(
+    const QString jobId = m_backend->submit(
         {{QStringLiteral("operation"), QStringLiteral("partition_analysis")},
          {QStringLiteral("path"), path}},
         &error);
@@ -314,23 +323,23 @@ void AppController::analyzePartitions(const QString &imageId, const QString &pat
 
 void AppController::openFilesystem(const QString &imageId, const QString &partitionId,
                                    const QString &path, quint64 offset) {
-    m_retry = {RetryRequest::Kind::OpenFilesystem, imageId, partitionId, path, offset, 0};
+    m_request = {};
+    m_request.job = {QStringLiteral("Open filesystem"), QStringLiteral("filesystem_open"),
+                     imageId, path, offset, 0, partitionId};
     QString error;
-    const QString jobId = m_abi.submit(
+    m_request.jobId = m_backend->submit(
         {{QStringLiteral("operation"), QStringLiteral("filesystem_open")},
          {QStringLiteral("path"), path},
          {QStringLiteral("offset_bytes"), static_cast<qint64>(offset)}},
         &error);
-    if (jobId.isEmpty()) {
+    if (m_request.jobId.isEmpty()) {
         // A request that never started must not leave the panel spinning.
-        m_files.setError(error);
+        m_files.setError(error, true);
         emit errorRaised(error);
         setStatus(QStringLiteral("Unable to open the partition"));
         return;
     }
-    trackJob(jobId,
-             {QStringLiteral("Open filesystem"), QStringLiteral("filesystem_open"),
-              imageId, path, offset, 0, partitionId});
+    trackJob(m_request.jobId, m_request.job);
 }
 
 void AppController::listDirectory(quint64 inode) {
@@ -338,8 +347,10 @@ void AppController::listDirectory(quint64 inode) {
         return;
     }
     m_currentDirectoryInode = inode;
-    m_retry = {RetryRequest::Kind::ListDirectory, m_selectedImageId, {},
-               m_currentFilesystemPath, m_currentFilesystemOffset, inode};
+    m_request = {};
+    m_request.job = {QStringLiteral("List directory"), QStringLiteral("filesystem_list"),
+                     m_selectedImageId, m_currentFilesystemPath,
+                     m_currentFilesystemOffset, inode, {}};
     QStringList directories{rootCrumb()};
     for (const DirectoryLevel &level : std::as_const(m_directoryStack)) {
         directories.append(level.name);
@@ -348,20 +359,17 @@ void AppController::listDirectory(quint64 inode) {
                           directories);
     m_files.setLoading();
     QString error;
-    const QString jobId = m_abi.submit(
+    m_request.jobId = m_backend->submit(
         {{QStringLiteral("operation"), QStringLiteral("filesystem_list")},
          {QStringLiteral("path"), m_currentFilesystemPath},
          {QStringLiteral("offset_bytes"), static_cast<qint64>(m_currentFilesystemOffset)},
          {QStringLiteral("inode"), static_cast<qint64>(inode)}},
         &error);
-    if (jobId.isEmpty()) {
+    if (m_request.jobId.isEmpty()) {
         m_files.setError(error);
         return;
     }
-    trackJob(jobId,
-             {QStringLiteral("List directory"), QStringLiteral("filesystem_list"),
-              m_selectedImageId, m_currentFilesystemPath, m_currentFilesystemOffset, inode,
-              {}});
+    trackJob(m_request.jobId, m_request.job);
 }
 
 void AppController::resetFilesystem() {
@@ -372,23 +380,23 @@ void AppController::resetFilesystem() {
     m_partitionDescription.clear();
     m_partitionCrumb.clear();
     m_filesystemKind.clear();
-    m_retry = {};
+    m_request = {};
     m_files.clear();
     emit navigationChanged();
 }
 
-void AppController::retryListing() {
-    switch (m_retry.kind) {
-    case RetryRequest::Kind::OpenFilesystem:
+void AppController::retryPanelRequest() {
+    const PendingJob job = m_request.job;
+    if (job.operation == QStringLiteral("filesystem_open")) {
         m_files.setLoading();
-        openFilesystem(m_retry.imageId, m_retry.partitionId, m_retry.path, m_retry.offset);
-        break;
-    case RetryRequest::Kind::ListDirectory:
-        listDirectory(m_retry.inode);
-        break;
-    case RetryRequest::Kind::None:
-        break;
+        openFilesystem(job.imageId, job.partitionId, job.path, job.offset);
+    } else if (job.operation == QStringLiteral("filesystem_list")) {
+        listDirectory(job.inode);
     }
+}
+
+bool AppController::isCurrentPanelRequest(const QString &jobId) const {
+    return !jobId.isEmpty() && jobId == m_request.jobId;
 }
 
 void AppController::focusEvidence() {
@@ -473,7 +481,7 @@ void AppController::navigateUp() {
 }
 
 void AppController::cancelJob(const QString &jobId) {
-    m_abi.cancel(jobId);
+    m_backend->cancel(jobId);
 }
 
 void AppController::clearCompletedTasks() {
@@ -496,7 +504,7 @@ void AppController::pollJobs() {
     const QStringList ids = m_pending.keys();
     for (const QString &jobId : ids) {
         QString error;
-        const QJsonObject envelope = m_abi.snapshot(jobId, &error);
+        const QJsonObject envelope = m_backend->snapshot(jobId, &error);
         if (envelope.isEmpty()) {
             continue;
         }
@@ -507,18 +515,6 @@ void AppController::pollJobs() {
 void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &snapshot) {
     const PendingJob pending = m_pending.value(jobId);
     m_tasks.addOrUpdate(jobId, pending.title, snapshot);
-    // A listing for a directory the examiner has already left must not
-    // overwrite the current trail or rows.
-    const auto isCurrentListing = [this](const PendingJob &job) {
-        return job.path == m_currentFilesystemPath
-            && job.offset == m_currentFilesystemOffset
-            && job.inode == m_currentDirectoryInode;
-    };
-    // A job the examiner already replaced must not write into the panel.
-    const auto isCurrentRequest = [this](const PendingJob &job) {
-        return job.path == m_retry.path && job.offset == m_retry.offset
-            && job.inode == m_retry.inode && job.partitionId == m_retry.partitionId;
-    };
     const QString status = snapshot.value(QStringLiteral("status")).toString();
     const bool terminal = status == QStringLiteral("succeeded")
         || status == QStringLiteral("partial")
@@ -535,12 +531,13 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
                                        QStringLiteral("unverified"));
         }
         // A failed open or listing keeps the examiner where they are and offers
-        // Retry; a stale job for a request they already replaced does not
-        // overwrite the current panel.
+        // Retry; a job for a request they already replaced does not overwrite
+        // the current panel.
         const bool panelRequest = pending.operation == QStringLiteral("filesystem_list")
             || pending.operation == QStringLiteral("filesystem_open");
-        if (panelRequest && isCurrentRequest(pending)) {
-            m_files.setError(snapshot.value(QStringLiteral("message")).toString());
+        if (panelRequest && isCurrentPanelRequest(jobId)) {
+            m_files.setError(snapshot.value(QStringLiteral("message")).toString(),
+                             pending.operation == QStringLiteral("filesystem_open"));
         }
         emit errorRaised(snapshot.value(QStringLiteral("message")).toString());
         setStatus(QStringLiteral("Task failed"));
@@ -584,7 +581,7 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
         m_evidence.setPartitions(pending.imageId,
                                  result.value(QStringLiteral("partitions")).toArray());
     } else if (pending.operation == QStringLiteral("filesystem_open")) {
-        if (!isCurrentRequest(pending)) {
+        if (!isCurrentPanelRequest(jobId)) {
             return;
         }
         QJsonObject filesystem = result;
@@ -602,7 +599,7 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
         listDirectory(m_currentDirectoryInode);
         emit navigationChanged();
     } else if (pending.operation == QStringLiteral("filesystem_list")) {
-        if (!isCurrentListing(pending)) {
+        if (!isCurrentPanelRequest(jobId)) {
             return;
         }
         m_files.setEntries(result.value(QStringLiteral("entries")).toArray());
@@ -655,7 +652,7 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
     } else if (pending.operation == QStringLiteral("source_snapshot_for_case")) {
         const QJsonObject snapshot = result.value(QStringLiteral("source")).toObject();
         QString error;
-        const QJsonObject response = m_abi.addEvidence(
+        const QJsonObject response = m_backend->addEvidence(
             {{QStringLiteral("db_path"), m_caseDatabasePath},
              {QStringLiteral("id"), QUuid::createUuid().toString(QUuid::WithoutBraces)},
              {QStringLiteral("case_id"), m_caseId},
@@ -682,7 +679,7 @@ void AppController::loadPreview(const QVariantMap &entry, const QString &tab) {
         return;
     }
     QString error;
-    const QString hexJob = m_abi.submit(
+    const QString hexJob = m_backend->submit(
         {{QStringLiteral("operation"), QStringLiteral("hex_preview")},
          {QStringLiteral("path"), m_currentFilesystemPath},
          {QStringLiteral("offset_bytes"),
@@ -696,7 +693,7 @@ void AppController::loadPreview(const QVariantMap &entry, const QString &tab) {
                           m_selectedImageId, m_currentFilesystemPath,
                           m_currentFilesystemOffset, metadataAddress, {}});
     }
-    const QString textJob = m_abi.submit(
+    const QString textJob = m_backend->submit(
         {{QStringLiteral("operation"), QStringLiteral("text_preview")},
          {QStringLiteral("path"), m_currentFilesystemPath},
          {QStringLiteral("offset_bytes"),
@@ -710,7 +707,7 @@ void AppController::loadPreview(const QVariantMap &entry, const QString &tab) {
                            m_selectedImageId, m_currentFilesystemPath,
                            m_currentFilesystemOffset, metadataAddress, {}});
     }
-    const QString signatureJob = m_abi.submit(
+    const QString signatureJob = m_backend->submit(
         {{QStringLiteral("operation"), QStringLiteral("file_signature")},
          {QStringLiteral("path"), m_currentFilesystemPath},
          {QStringLiteral("offset_bytes"),

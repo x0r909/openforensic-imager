@@ -25,7 +25,7 @@ TestCase {
         function selectFile(entry) {}
         function openFile(entry) {}
         function navigateUp() {}
-        function retryListing() {}
+        function retryPanelRequest() {}
         function focusEvidence() { evidenceFocusRequested() }
         function cancelJob(jobId) {}
         function createCase() {}

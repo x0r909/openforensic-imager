@@ -11,6 +11,16 @@
 /// every digest matched, some matched and none failed, otherwise none.
 QString verificationStateFromOutcomes(const QJsonObject &outcomes);
 
+/// One file row's status. Deletion is the destructive state and outranks
+/// metadata the parser could not type; the list row and the properties panel
+/// spell it the same way.
+enum class FileStatus { Allocated, Deleted, UnknownMetadata };
+
+/// Classifies one backend entry by its deletion flag and TSK metadata type.
+FileStatus fileStatusOf(const QJsonObject &entry);
+/// The words a row and the properties panel show for `status`.
+QString fileStatusText(FileStatus status);
+
 class EvidenceTreeModel : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(int evidenceCount READ evidenceCount NOTIFY countChanged)
@@ -82,12 +92,11 @@ class FileListModel : public QAbstractListModel {
     Q_OBJECT
     /// The image / partition / directory trail, joined for display.
     Q_PROPERTY(QString breadcrumb READ breadcrumb NOTIFY breadcrumbChanged)
-    /// A row's one status. Deletion is the destructive state and outranks
-    /// metadata the parser could not type.
-    enum class Status { Allocated, Deleted, UnknownMetadata };
-
     /// The backend message a failed listing shows; empty in every other state.
     Q_PROPERTY(QString failureMessage READ failureMessage NOTIFY failureMessageChanged)
+    /// Whether the failure happened before any directory was read, so the panel
+    /// does not claim a directory could not be read.
+    Q_PROPERTY(bool failedBeforeListing READ failedBeforeListing NOTIFY stateChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY stateChanged)
     Q_PROPERTY(bool failed READ failed NOTIFY stateChanged)
     Q_PROPERTY(bool empty READ empty NOTIFY stateChanged)
@@ -110,15 +119,11 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    /// Classifies one raw entry, for the row and for the properties panel.
-    static Status classify(const QJsonObject &entry);
-    /// The words a row shows for its one status.
-    static QString statusText(Status status);
-
     /// The image / partition / directory trail currently shown.
     QString breadcrumb() const;
     /// The backend message for the failed state; empty otherwise.
     QString failureMessage() const;
+    bool failedBeforeListing() const;
     bool loading() const;
     bool failed() const;
     /// Whether the last listing succeeded with no entries.
@@ -136,7 +141,9 @@ public:
     /// Replaces the rows and classifies each entry's status.
     void setEntries(const QJsonArray &entries);
     /// Shows the failed state with the backend's message, keeping the trail.
-    void setError(const QString &message);
+    /// `beforeListing` marks a failure that happened before any directory was
+    /// read, such as a filesystem that could not be opened.
+    void setError(const QString &message, bool beforeListing = false);
 
 signals:
     void breadcrumbChanged();
@@ -151,7 +158,7 @@ private:
         QString sizeText;
         QString typeText;
         QString metadataText;
-        Status status = Status::Allocated;
+        FileStatus status = FileStatus::Allocated;
         bool directory = false;
     };
 
@@ -162,6 +169,7 @@ private:
     QList<Entry> m_entries;
     QString m_breadcrumb;
     QString m_failureMessage;
+    bool m_failedBeforeListing = false;
     State m_state = State::NoFilesystem;
 };
 

@@ -14,15 +14,25 @@ Rectangle {
         : root.fileModel.failed ? "failed"
         : root.fileModel.empty ? "empty"
         : "none"
-    // Column proportions from the UI spec, stated once for the header and rows.
-    readonly property real nameColumnWeight: 0.40
-    readonly property real sizeColumnWeight: 0.10
-    readonly property real typeColumnWeight: 0.14
-    readonly property real metadataColumnWeight: 0.22
-    readonly property real statusColumnWeight: 0.14
+    // The reference column split, 40/10/14/22/14 at every width, in the order
+    // the header and the rows draw them.
+    readonly property var columns: [
+        { key: "name", label: "Name", weight: 0.40 },
+        { key: "size", label: "Size", weight: 0.10 },
+        { key: "type", label: "Type", weight: 0.14 },
+        { key: "metadata", label: "Metadata", weight: 0.22 },
+        { key: "status", label: "Status", weight: 0.14 }
+    ]
+    function columnWidth(totalWidth, key) {
+        for (const column of root.columns) {
+            if (column.key === key) {
+                return totalWidth * column.weight;
+            }
+        }
+        return 0;
+    }
     // One state copy table, so a new state cannot leave the title, body, and
-    // action disagreeing. `command` is what the action runs; `action` is only
-    // the words on the button.
+    // action disagreeing. `run` is what the action does.
     readonly property var stateCopy: (function() {
         const canGoUp = root.controller.canNavigateUp;
         switch (root.listState) {
@@ -30,26 +40,34 @@ Rectangle {
             return canGoUp
                 ? { title: "Loading entries…",
                     body: "Reading entries. Use Up to return to the parent directory.",
-                    action: "Up", command: "up" }
+                    action: "Up",
+                    run: function() { root.controller.navigateUp(); } }
                 : { title: "Loading entries…",
                     body: "Reading entries. Choose another partition in Evidence to browse elsewhere.",
-                    action: "Choose partition", command: "choose-partition" };
+                    action: "Choose partition",
+                    run: function() { root.controller.focusEvidence(); } };
         case "failed":
-            return { title: "Directory could not be read",
+            return { title: root.fileModel.failedBeforeListing
+                        ? "Partition could not be opened"
+                        : "Directory could not be read",
                      body: root.fileModel.failureMessage,
-                     action: "Retry", command: "retry" };
+                     action: "Retry",
+                     run: function() { root.controller.retryPanelRequest(); } };
         case "empty":
             return canGoUp
                 ? { title: "No entries",
                     body: "This directory contains no entries. Use Up to return to the parent directory.",
-                    action: "Up", command: "up" }
+                    action: "Up",
+                    run: function() { root.controller.navigateUp(); } }
                 : { title: "No entries",
                     body: "This directory contains no entries. Choose another partition in Evidence.",
-                    action: "Choose partition", command: "choose-partition" };
+                    action: "Choose partition",
+                    run: function() { root.controller.focusEvidence(); } };
         default:
             return { title: "No filesystem selected",
                      body: "Add an image, then choose a partition to browse.",
-                     action: "Add disk image", command: "add-image" };
+                     action: "Add disk image",
+                     run: function() { root.controller.addImage(); } };
         }
     })()
     color: root.theme.background
@@ -101,12 +119,25 @@ Rectangle {
                     elide: Text.ElideMiddle
                     // The full trail stays reachable when the middle elides.
                     Accessible.description: root.fileModel.breadcrumb
-                    ToolTip.visible: breadcrumbHover.hovered && breadcrumb.truncated
-                    ToolTip.text: root.fileModel.breadcrumb
-                    ToolTip.delay: 400
 
                     HoverHandler {
                         id: breadcrumbHover
+                    }
+
+                    ToolTip {
+                        objectName: "breadcrumbTooltip"
+                        visible: breadcrumbHover.hovered && breadcrumb.truncated
+                        delay: 400
+                        text: root.fileModel.breadcrumb
+                        // Evidence text is never parsed: the tooltip draws the
+                        // same bytes the label does, in plain text.
+                        contentItem: Text {
+                            text: root.fileModel.breadcrumb
+                            textFormat: Text.PlainText
+                            color: root.theme.text
+                            font.family: root.theme.uiFont
+                            font.pixelSize: root.theme.fontCaption
+                        }
                     }
                 }
             }
@@ -120,11 +151,20 @@ Rectangle {
             Layout.leftMargin: root.theme.space3
             Layout.rightMargin: root.theme.space3
             visible: root.fileModel.rowCount() > 0
-            Text { objectName: "nameColumn"; width: header.width * root.nameColumnWeight; text: "Name"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
-            Text { objectName: "sizeColumn"; width: header.width * root.sizeColumnWeight; text: "Size"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
-            Text { objectName: "typeColumn"; width: header.width * root.typeColumnWeight; text: "Type"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
-            Text { objectName: "metadataColumn"; width: header.width * root.metadataColumnWeight; text: "Metadata"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
-            Text { objectName: "statusColumn"; width: header.width * root.statusColumnWeight; text: "Status"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
+            Repeater {
+                model: root.columns
+                delegate: Text {
+                    required property var modelData
+                    objectName: modelData.key + "Column"
+                    width: root.columnWidth(header.width, modelData.key)
+                    text: modelData.label
+                    color: root.theme.textMuted
+                    font.family: root.theme.uiFont
+                    font.pixelSize: root.theme.fontCaption
+                    font.weight: Font.Medium
+                    elide: Text.ElideRight
+                }
+            }
         }
 
         Rectangle {
@@ -190,7 +230,7 @@ Rectangle {
                 contentItem: Row {
                     width: parent.width
                     Text {
-                        width: parent.width * root.nameColumnWeight
+                        width: root.columnWidth(parent.width, "name")
                         text: row.name
                         textFormat: Text.PlainText
                         color: root.theme.text
@@ -201,7 +241,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Text {
-                        width: parent.width * root.sizeColumnWeight
+                        width: root.columnWidth(parent.width, "size")
                         text: row.sizeText
                         textFormat: Text.PlainText
                         color: root.theme.textMuted
@@ -211,7 +251,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Text {
-                        width: parent.width * root.typeColumnWeight
+                        width: root.columnWidth(parent.width, "type")
                         text: row.typeText
                         textFormat: Text.PlainText
                         color: root.theme.textMuted
@@ -221,7 +261,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Text {
-                        width: parent.width * root.metadataColumnWeight
+                        width: root.columnWidth(parent.width, "metadata")
                         text: row.metadataText
                         textFormat: Text.PlainText
                         color: root.theme.textMuted
@@ -231,7 +271,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Item {
-                        width: parent.width * root.statusColumnWeight
+                        width: root.columnWidth(parent.width, "status")
                         height: parent.height
                         anchors.verticalCenter: parent.verticalCenter
 
@@ -293,18 +333,7 @@ Rectangle {
             title: root.stateCopy.title
             body: root.stateCopy.body
             actionText: root.stateCopy.action
-            onActionTriggered: {
-                const command = root.stateCopy.command;
-                if (command === "retry") {
-                    root.controller.retryListing();
-                } else if (command === "up") {
-                    root.controller.navigateUp();
-                } else if (command === "choose-partition") {
-                    root.controller.focusEvidence();
-                } else {
-                    root.controller.addImage();
-                }
-            }
+            onActionTriggered: root.stateCopy.run()
         }
     }
 }

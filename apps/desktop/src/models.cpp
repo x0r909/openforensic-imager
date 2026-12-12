@@ -106,6 +106,25 @@ QString timestampValue(const QJsonValue &value) {
 
 } // namespace
 
+FileStatus fileStatusOf(const QJsonObject &entry) {
+    if (entry.value(QStringLiteral("deleted")).toBool()) {
+        return FileStatus::Deleted;
+    }
+    // TSK's undefined metadata type (0) is what "Unknown metadata" means here.
+    return entry.value(QStringLiteral("metadata_type")).toVariant().toUInt() == 0
+        ? FileStatus::UnknownMetadata
+        : FileStatus::Allocated;
+}
+
+QString fileStatusText(FileStatus status) {
+    switch (status) {
+    case FileStatus::Deleted: return QStringLiteral("Deleted");
+    case FileStatus::UnknownMetadata: return QStringLiteral("Unknown metadata");
+    case FileStatus::Allocated: return QStringLiteral("Allocated");
+    }
+    return QStringLiteral("Allocated");
+}
+
 QString verificationStateFromOutcomes(const QJsonObject &outcomes) {
     if (outcomes.isEmpty()) {
         return QStringLiteral("unverified");
@@ -392,9 +411,9 @@ QVariant FileListModel::data(const QModelIndex &index, int role) const {
     case SizeTextRole: return entry.sizeText;
     case TypeTextRole: return entry.typeText;
     case MetadataTextRole: return entry.metadataText;
-    case StatusTextRole: return statusText(entry.status);
-    case DeletedRole: return entry.status == Status::Deleted;
-    case UnknownMetadataRole: return entry.status == Status::UnknownMetadata;
+    case StatusTextRole: return fileStatusText(entry.status);
+    case DeletedRole: return entry.status == FileStatus::Deleted;
+    case UnknownMetadataRole: return entry.status == FileStatus::UnknownMetadata;
     case IsDirectoryRole: return entry.directory;
     default: return {};
     }
@@ -415,6 +434,7 @@ QHash<int, QByteArray> FileListModel::roleNames() const {
 
 QString FileListModel::breadcrumb() const { return m_breadcrumb; }
 QString FileListModel::failureMessage() const { return m_failureMessage; }
+bool FileListModel::failedBeforeListing() const { return m_failedBeforeListing; }
 bool FileListModel::loading() const { return m_state == State::Loading; }
 bool FileListModel::failed() const { return m_state == State::Failed; }
 bool FileListModel::empty() const { return m_state == State::Empty; }
@@ -442,30 +462,12 @@ void FileListModel::clearFailure() {
     emit failureMessageChanged();
 }
 
-/// TSK's undefined metadata type (0) is what "Unknown metadata" means here.
-FileListModel::Status FileListModel::classify(const QJsonObject &entry) {
-    if (entry.value(QStringLiteral("deleted")).toBool()) {
-        return Status::Deleted;
-    }
-    return entry.value(QStringLiteral("metadata_type")).toVariant().toUInt() == 0
-        ? Status::UnknownMetadata
-        : Status::Allocated;
-}
-
-QString FileListModel::statusText(Status status) {
-    switch (status) {
-    case Status::Deleted: return QStringLiteral("Deleted");
-    case Status::UnknownMetadata: return QStringLiteral("Unknown metadata");
-    case Status::Allocated: return QStringLiteral("Allocated");
-    }
-    return QStringLiteral("Allocated");
-}
-
 void FileListModel::clear() {
     beginResetModel();
     m_entries.clear();
     endResetModel();
     clearFailure();
+    m_failedBeforeListing = false;
     if (!m_breadcrumb.isEmpty()) {
         m_breadcrumb.clear();
         emit breadcrumbChanged();
@@ -490,6 +492,7 @@ void FileListModel::setLoading() {
     m_entries.clear();
     endResetModel();
     clearFailure();
+    m_failedBeforeListing = false;
     setState(State::Loading);
 }
 
@@ -504,7 +507,7 @@ void FileListModel::setEntries(const QJsonArray &entries) {
         entry.directory = object.value(QStringLiteral("is_directory")).toBool();
         const quint32 metadataType =
             object.value(QStringLiteral("metadata_type")).toVariant().toUInt();
-        entry.status = classify(object);
+        entry.status = fileStatusOf(object);
         const quint64 size = object.value(QStringLiteral("size")).toVariant().toULongLong();
         entry.sizeText = entry.directory ? QStringLiteral("—") : humanBytes(size);
         entry.typeText = objectType(metadataType);
@@ -514,13 +517,15 @@ void FileListModel::setEntries(const QJsonArray &entries) {
     }
     endResetModel();
     clearFailure();
+    m_failedBeforeListing = false;
     setState(entries.isEmpty() ? State::Empty : State::Ready);
 }
 
-void FileListModel::setError(const QString &message) {
+void FileListModel::setError(const QString &message, bool beforeListing) {
     beginResetModel();
     m_entries.clear();
     endResetModel();
+    m_failedBeforeListing = beforeListing;
     if (m_failureMessage != message) {
         m_failureMessage = message;
         emit failureMessageChanged();
@@ -621,7 +626,7 @@ void PropertiesModel::setFromEntry(const QJsonObject &entry) {
     append(QStringLiteral("Content"), QStringLiteral("Type"),
            objectType(entry.value(QStringLiteral("metadata_type")).toVariant().toUInt()));
     append(QStringLiteral("Content"), QStringLiteral("Status"),
-           FileListModel::statusText(FileListModel::classify(entry)));
+           fileStatusText(fileStatusOf(entry)));
     append(QStringLiteral("Timestamps"), QStringLiteral("Modified"),
            timestampValue(entry.value(QStringLiteral("mtime"))),
            QStringLiteral("Source semantics are preserved; no timezone is invented."));
