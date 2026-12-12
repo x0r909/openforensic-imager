@@ -58,6 +58,9 @@ Rectangle {
         function onCasePanelRequested() {
             caseDialog.open();
         }
+        function onEvidenceFocusRequested() {
+            evidenceTree.focusList();
+        }
     }
 
     Timer {
@@ -103,6 +106,7 @@ Rectangle {
                 clip: true
 
                 EvidenceTree {
+                    id: evidenceTree
                     anchors.fill: parent
                     theme: appTheme
                     controller: window.app

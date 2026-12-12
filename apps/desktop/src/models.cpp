@@ -73,11 +73,7 @@ QString objectType(quint32 metadataType) {
     }
 }
 
-/// The one status an entry can carry. Deletion is the destructive state and
-/// outranks metadata the parser could not type; TSK's undefined metadata type
-/// (0) is what "Unknown metadata" means here.
-enum class FileStatus { Allocated, Deleted, UnknownMetadata };
-
+/// TSK's undefined metadata type (0) is what "Unknown metadata" means here.
 FileStatus fileStatus(bool deleted, quint32 metadataType) {
     if (deleted) {
         return FileStatus::Deleted;
@@ -85,11 +81,13 @@ FileStatus fileStatus(bool deleted, quint32 metadataType) {
     return metadataType == 0 ? FileStatus::UnknownMetadata : FileStatus::Allocated;
 }
 
+/// The words a row shows for its one status. Deletion is the destructive state.
 QString fileStatusText(FileStatus status) {
-    switch (status) {
-    case FileStatus::Deleted: return QStringLiteral("Deleted");
-    case FileStatus::UnknownMetadata: return QStringLiteral("Unknown metadata");
-    case FileStatus::Allocated: return QStringLiteral("Allocated");
+    if (status == FileStatus::Deleted) {
+        return QStringLiteral("Deleted");
+    }
+    if (status == FileStatus::UnknownMetadata) {
+        return QStringLiteral("Unknown metadata");
     }
     return QStringLiteral("Allocated");
 }
@@ -319,7 +317,17 @@ void EvidenceTreeModel::setFilesystem(const QString &imageId, const QJsonObject 
     node.depth = 1;
     node.path = filesystem.value(QStringLiteral("path")).toString();
     node.offset = filesystem.value(QStringLiteral("offset_bytes")).toVariant().toULongLong();
-    node.payload = filesystem;
+    // The tree shows one Filesystem row, so carry the partition it came from:
+    // the file list breadcrumb names the partition, not this generic row.
+    QJsonObject payload = filesystem;
+    for (const Node &candidate : std::as_const(m_nodes)) {
+        if (candidate.partition && candidate.parentId == imageId
+            && candidate.offset == node.offset) {
+            payload.insert(QStringLiteral("partition_description"), candidate.name);
+            break;
+        }
+    }
+    node.payload = payload;
     retained.append(node);
     beginResetModel();
     m_nodes = retained;
@@ -403,9 +411,9 @@ QVariant FileListModel::data(const QModelIndex &index, int role) const {
     case SizeTextRole: return entry.sizeText;
     case TypeTextRole: return entry.typeText;
     case MetadataTextRole: return entry.metadataText;
-    case StatusTextRole: return entry.statusText;
-    case DeletedRole: return entry.deleted;
-    case UnknownMetadataRole: return entry.unknownMetadata;
+    case StatusTextRole: return fileStatusText(entry.status);
+    case DeletedRole: return entry.status == FileStatus::Deleted;
+    case UnknownMetadataRole: return entry.status == FileStatus::UnknownMetadata;
     case IsDirectoryRole: return entry.directory;
     default: return {};
     }
@@ -449,7 +457,10 @@ void FileListModel::clear() {
     beginResetModel();
     m_entries.clear();
     endResetModel();
-    m_failureMessage.clear();
+    if (!m_failureMessage.isEmpty()) {
+        m_failureMessage.clear();
+        emit failureMessageChanged();
+    }
     if (!m_breadcrumb.isEmpty()) {
         m_breadcrumb.clear();
         emit breadcrumbChanged();
@@ -459,7 +470,7 @@ void FileListModel::clear() {
 
 void FileListModel::setBreadcrumb(const QString &image, const QString &partition,
                                   const QStringList &directories) {
-    QStringList segments{image, partition, QStringLiteral("Root")};
+    QStringList segments{image, partition};
     segments.append(directories);
     const QString breadcrumb = composeBreadcrumb(segments);
     if (m_breadcrumb == breadcrumb) {
@@ -473,7 +484,10 @@ void FileListModel::setLoading() {
     beginResetModel();
     m_entries.clear();
     endResetModel();
-    m_failureMessage.clear();
+    if (!m_failureMessage.isEmpty()) {
+        m_failureMessage.clear();
+        emit failureMessageChanged();
+    }
     setState(State::Loading);
 }
 
@@ -486,21 +500,22 @@ void FileListModel::setEntries(const QJsonArray &entries) {
         entry.raw = object;
         entry.name = object.value(QStringLiteral("name")).toString();
         entry.directory = object.value(QStringLiteral("is_directory")).toBool();
-        entry.deleted = object.value(QStringLiteral("deleted")).toBool();
         const quint32 metadataType =
             object.value(QStringLiteral("metadata_type")).toVariant().toUInt();
-        const FileStatus status = fileStatus(entry.deleted, metadataType);
-        entry.unknownMetadata = status == FileStatus::UnknownMetadata;
+        entry.status = fileStatus(
+            object.value(QStringLiteral("deleted")).toBool(), metadataType);
         const quint64 size = object.value(QStringLiteral("size")).toVariant().toULongLong();
         entry.sizeText = entry.directory ? QStringLiteral("—") : humanBytes(size);
         entry.typeText = objectType(metadataType);
         entry.metadataText = QString::number(
             object.value(QStringLiteral("metadata_address")).toVariant().toULongLong());
-        entry.statusText = fileStatusText(status);
         m_entries.append(entry);
     }
     endResetModel();
-    m_failureMessage.clear();
+    if (!m_failureMessage.isEmpty()) {
+        m_failureMessage.clear();
+        emit failureMessageChanged();
+    }
     setState(entries.isEmpty() ? State::Empty : State::Ready);
 }
 
@@ -508,7 +523,10 @@ void FileListModel::setError(const QString &message) {
     beginResetModel();
     m_entries.clear();
     endResetModel();
-    m_failureMessage = message;
+    if (m_failureMessage != message) {
+        m_failureMessage = message;
+        emit failureMessageChanged();
+    }
     setState(State::Failed);
 }
 

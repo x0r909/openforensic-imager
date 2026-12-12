@@ -11,6 +11,10 @@
 /// every digest matched, some matched and none failed, otherwise none.
 QString verificationStateFromOutcomes(const QJsonObject &outcomes);
 
+/// One file row's status. Deletion is the destructive state and outranks
+/// metadata the parser could not type.
+enum class FileStatus { Allocated, Deleted, UnknownMetadata };
+
 class EvidenceTreeModel : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(int evidenceCount READ evidenceCount NOTIFY countChanged)
@@ -80,7 +84,7 @@ class FileListModel : public QAbstractListModel {
     /// The image / partition / directory trail, joined for display.
     Q_PROPERTY(QString breadcrumb READ breadcrumb NOTIFY breadcrumbChanged)
     /// The backend message a failed listing shows; empty in every other state.
-    Q_PROPERTY(QString failureMessage READ failureMessage NOTIFY stateChanged)
+    Q_PROPERTY(QString failureMessage READ failureMessage NOTIFY failureMessageChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY stateChanged)
     Q_PROPERTY(bool failed READ failed NOTIFY stateChanged)
     Q_PROPERTY(bool empty READ empty NOTIFY stateChanged)
@@ -129,20 +133,18 @@ public:
 
 signals:
     void breadcrumbChanged();
+    void failureMessageChanged();
     void stateChanged();
 
 private:
     enum class State { NoFilesystem, Loading, Empty, Ready, Failed };
-
     struct Entry {
         QJsonObject raw;
         QString name;
         QString sizeText;
         QString typeText;
         QString metadataText;
-        QString statusText;
-        bool deleted = false;
-        bool unknownMetadata = false;
+        FileStatus status = FileStatus::Allocated;
         bool directory = false;
     };
 

@@ -10,11 +10,46 @@ Rectangle {
     property var theme
     property var controller
     property var fileModel
-    // One state id keeps the title, body, and action from drifting apart.
     readonly property string listState: root.fileModel.loading ? "loading"
         : root.fileModel.failed ? "failed"
         : root.fileModel.empty ? "empty"
         : "none"
+    readonly property var columnProportions: [0.40, 0.10, 0.14, 0.22, 0.14]
+    // One state copy table, so a new state cannot leave the title, body, and
+    // action disagreeing.
+    readonly property var stateCopy: (function() {
+        const canGoUp = root.controller.canNavigateUp;
+        switch (root.listState) {
+        case "loading":
+            return {
+                title: "Loading entries…",
+                body: canGoUp
+                    ? "Reading entries. Use Up to return to the parent directory."
+                    : "Reading entries. The listing appears when the directory finishes.",
+                action: canGoUp ? "Up" : ""
+            };
+        case "failed":
+            return {
+                title: "Directory could not be read",
+                body: root.fileModel.failureMessage,
+                action: "Retry"
+            };
+        case "empty":
+            return {
+                title: "No entries",
+                body: canGoUp
+                    ? "This directory contains no entries. Use Up to return to the parent directory."
+                    : "This directory contains no entries. Choose another partition in Evidence.",
+                action: canGoUp ? "Up" : "Choose partition"
+            };
+        default:
+            return {
+                title: "No filesystem selected",
+                body: "Add an image, then choose a partition to browse.",
+                action: "Add disk image"
+            };
+        }
+    })()
     color: root.theme.background
 
     ColumnLayout {
@@ -83,11 +118,11 @@ Rectangle {
             Layout.leftMargin: root.theme.space3
             Layout.rightMargin: root.theme.space3
             visible: root.fileModel.rowCount() > 0
-            Text { objectName: "nameColumn"; width: header.width * 0.40; text: "Name"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
-            Text { objectName: "sizeColumn"; width: header.width * 0.10; text: "Size"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
-            Text { objectName: "typeColumn"; width: header.width * 0.14; text: "Type"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
-            Text { objectName: "metadataColumn"; width: header.width * 0.22; text: "Metadata"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
-            Text { objectName: "statusColumn"; width: header.width * 0.14; text: "Status"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
+            Text { objectName: "nameColumn"; width: header.width * root.columnProportions[0]; text: "Name"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
+            Text { objectName: "sizeColumn"; width: header.width * root.columnProportions[1]; text: "Size"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
+            Text { objectName: "typeColumn"; width: header.width * root.columnProportions[2]; text: "Type"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
+            Text { objectName: "metadataColumn"; width: header.width * root.columnProportions[3]; text: "Metadata"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
+            Text { objectName: "statusColumn"; width: header.width * root.columnProportions[4]; text: "Status"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
         }
 
         Rectangle {
@@ -153,7 +188,7 @@ Rectangle {
                 contentItem: Row {
                     width: parent.width
                     Text {
-                        width: parent.width * 0.40
+                        width: parent.width * root.columnProportions[0]
                         text: row.name
                         textFormat: Text.PlainText
                         color: root.theme.text
@@ -164,7 +199,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Text {
-                        width: parent.width * 0.10
+                        width: parent.width * root.columnProportions[1]
                         text: row.sizeText
                         textFormat: Text.PlainText
                         color: root.theme.textMuted
@@ -174,7 +209,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Text {
-                        width: parent.width * 0.14
+                        width: parent.width * root.columnProportions[2]
                         text: row.typeText
                         textFormat: Text.PlainText
                         color: root.theme.textMuted
@@ -184,7 +219,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Text {
-                        width: parent.width * 0.22
+                        width: parent.width * root.columnProportions[3]
                         text: row.metadataText
                         textFormat: Text.PlainText
                         color: root.theme.textMuted
@@ -194,7 +229,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Item {
-                        width: parent.width * 0.14
+                        width: parent.width * root.columnProportions[4]
                         height: parent.height
                         anchors.verticalCenter: parent.verticalCenter
 
@@ -211,7 +246,7 @@ Rectangle {
                         }
                         Badge {
                             objectName: "unknownMetadataBadge"
-                            visible: !row.deleted && row.unknownMetadata
+                            visible: row.unknownMetadata
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                             theme: root.theme
@@ -252,33 +287,17 @@ Rectangle {
             Layout.fillHeight: true
             theme: root.theme
             busy: root.listState === "loading"
-            title: root.listState === "loading" ? "Loading entries…"
-                 : root.listState === "failed" ? "Directory could not be read"
-                 : root.listState === "empty" ? "No entries"
-                 : "No filesystem selected"
-            body: root.listState === "loading"
-                      ? "Reading entries. The next action appears when the listing finishes."
-                  : root.listState === "failed"
-                      ? root.fileModel.failureMessage
-                  : root.listState === "empty"
-                      ? root.controller.canNavigateUp
-                          ? "This directory contains no entries. Use Up to return to the parent directory."
-                          : "This directory contains no entries. Choose another partition in Evidence."
-                  : "Add an image, then choose a partition to browse."
-            actionText: root.listState === "loading"
-                          ? (root.controller.canNavigateUp ? "Up" : "")
-                      : root.listState === "failed" ? "Retry"
-                      : root.listState === "empty"
-                          ? (root.controller.canNavigateUp ? "Up" : "")
-                      : "Add disk image"
+            tone: root.listState === "failed" ? "error" : "default"
+            title: root.stateCopy.title
+            body: root.stateCopy.body
+            actionText: root.stateCopy.action
             onActionTriggered: {
-                if (root.listState === "failed") {
+                if (root.stateCopy.action === "Retry") {
                     root.controller.retryListing();
-                } else if (root.listState === "empty"
-                           || root.listState === "loading") {
-                    if (root.controller.canNavigateUp) {
-                        root.controller.navigateUp();
-                    }
+                } else if (root.stateCopy.action === "Up") {
+                    root.controller.navigateUp();
+                } else if (root.stateCopy.action === "Choose partition") {
+                    root.controller.focusEvidence();
                 } else {
                     root.controller.addImage();
                 }

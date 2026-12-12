@@ -19,12 +19,14 @@ TestCase {
         property string reportsDirectory: ""
         signal errorRaised(string message)
         signal casePanelRequested()
+        signal evidenceFocusRequested()
         function addImage() {}
         function activateNode(node) {}
         function selectFile(entry) {}
         function openFile(entry) {}
         function navigateUp() {}
         function retryListing() {}
+        function focusEvidence() { evidenceFocusRequested() }
         function cancelJob(jobId) {}
         function createCase() {}
         function addEvidenceToCase() {}
@@ -63,7 +65,7 @@ TestCase {
                     function nodeAt(index) { return {}; }
                 }
                 fileModel: ListModel {
-                    property string breadcrumb: "—"
+                    property string breadcrumb: ""
                     property string failureMessage: ""
                     property bool loading: false
                     property bool failed: false

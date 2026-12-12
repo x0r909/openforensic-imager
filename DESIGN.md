@@ -67,8 +67,8 @@ including these three.
 ## Interaction
 
 - Row selection is visible with a border and accent marker, not color alone.
-- Status labels always include text: Allocated, Deleted, Succeeded, Partial,
-  Failed, Cancelled.
+- Status labels always include text: Allocated, Deleted, Unknown metadata,
+  Succeeded, Partial, Failed, Cancelled.
 - Focus is always visible and uses the accent color at 3:1 or better against
   adjacent surfaces.
 - No fake evidence, fake task rows, fake metrics, or decorative status dots.

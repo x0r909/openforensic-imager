@@ -16,8 +16,10 @@ TestCase {
         property int activations: 0
         property int retries: 0
         property int upRequests: 0
+        property int focusRequests: 0
         function navigateUp() { upRequests += 1 }
         function retryListing() { retries += 1 }
+        function focusEvidence() { focusRequests += 1 }
         function addImage() {}
         function selectFile(entry) { selections += 1 }
         function openFile(entry) { activations += 1 }
@@ -74,6 +76,7 @@ TestCase {
         controller.activations = 0;
         controller.retries = 0;
         controller.upRequests = 0;
+        controller.focusRequests = 0;
         fileModel.clear();
         fileModel.loading = false;
         fileModel.failed = false;
@@ -203,6 +206,8 @@ TestCase {
         compare(state.title, "Directory could not be read");
         compare(state.body, "Permission denied.");
         compare(state.actionText, "Retry");
+        verify(Qt.colorEqual(findChild(state, "emptyTitle").color,
+                             harness.theme.error));
         mouseClick(findChild(state, "emptyAction"), 10, 10);
         wait(0);
         compare(harness.controller.retries, 1);
@@ -213,7 +218,7 @@ TestCase {
         harness.controller.canNavigateUp = true;
         wait(0);
         compare(state.title, "Loading entries…");
-        verify(state.body.indexOf("next action") >= 0);
+        verify(state.body.indexOf("Use Up") >= 0);
         compare(state.busy, true);
         compare(state.actionText, "Up");
         mouseClick(findChild(state, "emptyAction"), 10, 10);
@@ -232,11 +237,14 @@ TestCase {
         wait(0);
         compare(harness.controller.upRequests, 2);
 
-        // An empty root cannot go up; the copy names the next action instead.
+        // An empty root cannot go up; the action moves focus to Evidence.
         harness.controller.canNavigateUp = false;
         wait(0);
-        compare(state.actionText, "");
+        compare(state.actionText, "Choose partition");
         verify(state.body.indexOf("Choose another partition") >= 0);
+        mouseClick(findChild(state, "emptyAction"), 10, 10);
+        wait(0);
+        compare(harness.controller.focusRequests, 1);
 
         // Nothing selected: the next action adds an image.
         harness.fileModel.empty = false;

@@ -77,6 +77,9 @@ public:
     Q_INVOKABLE void navigateUp();
     /// Re-lists the directory whose listing failed, keeping the trail.
     Q_INVOKABLE void retryListing();
+    /// Moves focus to the evidence tree so the examiner can choose a partition
+    /// when the file list has nothing to offer.
+    Q_INVOKABLE void focusEvidence();
     Q_INVOKABLE void cancelJob(const QString &jobId);
     Q_INVOKABLE void clearCompletedTasks();
     Q_INVOKABLE void setStatus(const QString &text);
@@ -102,6 +105,7 @@ signals:
     void reportsDirectoryRequested();
     void caseDatabaseRequested();
     void casePanelRequested();
+    void evidenceFocusRequested();
     void errorRaised(const QString &message);
     void caseDatabasePathChanged();
     void caseIdChanged();
@@ -118,7 +122,8 @@ private:
         QString title;
         QString operation;
         QString imageId;
-        QString imagePath;
+        /// The path the job operates on: an image, or the acquisition source.
+        QString path;
         quint64 offset = 0;
         quint64 inode = 0;
     };
@@ -139,6 +144,8 @@ private:
     void resetFilesystem();
     /// Lists `inode` and shows the current trail while the job runs.
     void listDirectory(quint64 inode);
+    /// The directory crumb naming the filesystem root: `$Root` for NTFS.
+    QString rootCrumb() const;
     void loadPreview(const QVariantMap &entry, const QString &tab);
     QString currentImageId() const;
     QString caseAuditPath() const;
@@ -157,8 +164,9 @@ private:
     quint64 m_currentFilesystemOffset = 0;
     quint64 m_currentDirectoryInode = 0;
     QList<DirectoryLevel> m_directoryStack;
-    QString m_partitionName;
-    QString m_partitionLabel;
+    QString m_partitionDescription;
+    QString m_partitionCrumb;
+    QString m_filesystemKind;
     QString m_statusText = QStringLiteral("Ready.");
     QString m_caseDatabasePath;
     QString m_caseId;

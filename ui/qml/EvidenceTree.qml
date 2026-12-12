@@ -12,6 +12,11 @@ Rectangle {
     property var evidenceModel
     color: root.theme.background
 
+    /// Moves keyboard focus to the tree so the examiner can choose a partition.
+    function focusList() {
+        list.forceActiveFocus();
+    }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0

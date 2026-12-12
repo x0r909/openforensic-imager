@@ -334,11 +334,11 @@ void AppController::listDirectory(quint64 inode) {
         return;
     }
     m_currentDirectoryInode = inode;
-    QStringList directories;
+    QStringList directories{rootCrumb()};
     for (const DirectoryLevel &level : std::as_const(m_directoryStack)) {
         directories.append(level.name);
     }
-    m_files.setBreadcrumb(QFileInfo(m_selectedImagePath).fileName(), m_partitionLabel,
+    m_files.setBreadcrumb(QFileInfo(m_selectedImagePath).fileName(), m_partitionCrumb,
                           directories);
     m_files.setLoading();
     QString error;
@@ -362,8 +362,9 @@ void AppController::resetFilesystem() {
     m_currentFilesystemOffset = 0;
     m_currentDirectoryInode = 0;
     m_directoryStack.clear();
-    m_partitionName.clear();
-    m_partitionLabel.clear();
+    m_partitionDescription.clear();
+    m_partitionCrumb.clear();
+    m_filesystemKind.clear();
     m_files.clear();
     emit navigationChanged();
 }
@@ -373,6 +374,15 @@ void AppController::retryListing() {
         return;
     }
     listDirectory(m_currentDirectoryInode);
+}
+
+void AppController::focusEvidence() {
+    emit evidenceFocusRequested();
+}
+
+QString AppController::rootCrumb() const {
+    return m_filesystemKind == QStringLiteral("ntfs") ? QStringLiteral("$Root")
+                                                      : QStringLiteral("Root");
 }
 
 void AppController::activateNode(const QVariantMap &node) {
@@ -394,16 +404,25 @@ void AppController::activateNode(const QVariantMap &node) {
     }
     if (node.value(QStringLiteral("partition")).toBool()) {
         resetFilesystem();
-        m_partitionName = node.value(QStringLiteral("name")).toString();
+        m_partitionDescription = node.value(QStringLiteral("name")).toString();
+        // The filesystem has not been read yet, but the examiner must not see
+        // the previous partition's rows or the Add-image invitation.
+        m_files.setBreadcrumb(QFileInfo(m_selectedImagePath).fileName(),
+                              m_partitionDescription, {rootCrumb()});
+        m_files.setLoading();
         m_properties.setFromPartition(QJsonObject::fromVariantMap(payload));
         openFilesystem(id, path, offset);
         setStatus(QStringLiteral("Opening partition"));
         return;
     }
     if (payload.value(QStringLiteral("kind")).toString().length() > 0) {
-        m_partitionName = node.value(QStringLiteral("name")).toString();
-        m_partitionLabel =
-            partitionLabel(m_partitionName, payload.value(QStringLiteral("kind")).toString());
+        m_filesystemKind = payload.value(QStringLiteral("kind")).toString();
+        m_partitionDescription =
+            payload.value(QStringLiteral("partition_description")).toString();
+        if (m_partitionDescription.isEmpty()) {
+            m_partitionDescription = node.value(QStringLiteral("name")).toString();
+        }
+        m_partitionCrumb = partitionLabel(m_partitionDescription, m_filesystemKind);
         m_currentFilesystemPath = path;
         m_currentFilesystemOffset = offset;
         m_currentDirectoryInode = payload.value(QStringLiteral("root_inode")).toULongLong();
@@ -478,7 +497,8 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
     // A listing for a directory the examiner has already left must not
     // overwrite the current trail or rows.
     const auto isCurrentListing = [this](const PendingJob &job) {
-        return job.imagePath == m_currentFilesystemPath
+        return job.path == m_currentFilesystemPath
+            && job.offset == m_currentFilesystemOffset
             && job.inode == m_currentDirectoryInode;
     };
     const QString status = snapshot.value(QStringLiteral("status")).toString();
@@ -493,7 +513,7 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
     if (status == QStringLiteral("failed")) {
         // A failed verification proves nothing, so clear a stale Verified badge.
         if (pending.operation == QStringLiteral("verification")) {
-            m_evidence.setVerification(m_evidence.imageIdForPath(pending.imagePath),
+            m_evidence.setVerification(m_evidence.imageIdForPath(pending.path),
                                        QStringLiteral("unverified"));
         }
         // A failed listing keeps the examiner where they are and offers Retry;
@@ -530,33 +550,33 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
         const QString imageId = pending.imageId;
         const QJsonArray images = {
             QJsonObject{{QStringLiteral("id"), imageId},
-                        {QStringLiteral("name"), QFileInfo(pending.imagePath).fileName()},
+                        {QStringLiteral("name"), QFileInfo(pending.path).fileName()},
                         {QStringLiteral("format"), format},
-                        {QStringLiteral("path"), pending.imagePath},
+                        {QStringLiteral("path"), pending.path},
                         {QStringLiteral("length"), static_cast<qint64>(length)}}};
         m_evidence.setImages(images);
         m_selectedImageId = imageId;
-        m_selectedImagePath = pending.imagePath;
+        m_selectedImagePath = pending.path;
         resetFilesystem();
-        m_properties.setFromImage(pending.imagePath);
-        analyzePartitions(imageId, pending.imagePath);
+        m_properties.setFromImage(pending.path);
+        analyzePartitions(imageId, pending.path);
         setStatus(QStringLiteral("Image opened read-only"));
     } else if (pending.operation == QStringLiteral("partition_analysis")) {
         m_evidence.setPartitions(pending.imageId,
                                  result.value(QStringLiteral("partitions")).toArray());
     } else if (pending.operation == QStringLiteral("filesystem_open")) {
         QJsonObject filesystem = result;
-        filesystem.insert(QStringLiteral("path"), pending.imagePath);
+        filesystem.insert(QStringLiteral("path"), pending.path);
         filesystem.insert(QStringLiteral("offset_bytes"),
                           static_cast<qint64>(pending.offset));
         m_evidence.setFilesystem(pending.imageId, filesystem);
-        m_currentFilesystemPath = pending.imagePath;
+        m_currentFilesystemPath = pending.path;
         m_currentFilesystemOffset = pending.offset;
         m_currentDirectoryInode =
             result.value(QStringLiteral("root_inode")).toVariant().toULongLong();
         m_directoryStack.clear();
-        m_partitionLabel = partitionLabel(
-            m_partitionName, result.value(QStringLiteral("kind")).toString());
+        m_filesystemKind = result.value(QStringLiteral("kind")).toString();
+        m_partitionCrumb = partitionLabel(m_partitionDescription, m_filesystemKind);
         listDirectory(m_currentDirectoryInode);
         emit navigationChanged();
     } else if (pending.operation == QStringLiteral("filesystem_list")) {
@@ -579,7 +599,7 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
                       : QStringLiteral("Acquisition is %1").arg(status));
         const QJsonArray artifacts = manifest.value(QStringLiteral("artifacts")).toArray();
         if (!artifacts.isEmpty()) {
-            const QString path = QFileInfo(pending.imagePath).absolutePath()
+            const QString path = QFileInfo(pending.path).absolutePath()
                 + QLatin1Char('/')
                 + artifacts.first().toObject().value(QStringLiteral("path")).toString();
             setVerificationPath(path);
@@ -602,7 +622,7 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
                                 part.mid(split + 2));
         }
         // The open image may have been reopened while the job ran.
-        m_evidence.setVerification(m_evidence.imageIdForPath(pending.imagePath), state);
+        m_evidence.setVerification(m_evidence.imageIdForPath(pending.path), state);
         if (state == QStringLiteral("verified")) {
             setStatus(QStringLiteral("Verification completed · Verified"));
         } else if (state == QStringLiteral("partial")) {
@@ -620,7 +640,7 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
              {QStringLiteral("description"),
               m_evidenceDescription.isEmpty() ? QStringLiteral("Evidence")
                                               : m_evidenceDescription},
-             {QStringLiteral("source_path"), pending.imagePath},
+             {QStringLiteral("source_path"), pending.path},
              {QStringLiteral("source"), snapshot},
              {QStringLiteral("audit_path"), caseAuditPath()}},
             &error);

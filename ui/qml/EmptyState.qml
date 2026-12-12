@@ -10,6 +10,10 @@ Item {
     property string actionText: ""
     /// Draws the static loading rule the spec pairs with a loading panel.
     property bool busy: false
+    /// "error" gives a failed panel the error tone the states matrix requires.
+    property string tone: "default"
+    readonly property color titleColor: root.tone === "error" ? root.theme.error : root.theme.text
+    readonly property color bodyColor: root.tone === "error" ? root.theme.error : root.theme.textMuted
     signal actionTriggered()
 
     ColumnLayout {
@@ -22,7 +26,7 @@ Item {
             Layout.fillWidth: true
             text: root.title
             textFormat: Text.PlainText
-            color: root.theme.text
+            color: root.titleColor
             font.family: root.theme.uiFont
             font.pixelSize: root.theme.fontSection
             font.weight: Font.DemiBold
@@ -34,7 +38,7 @@ Item {
             Layout.fillWidth: true
             text: root.body
             textFormat: Text.PlainText
-            color: root.theme.textMuted
+            color: root.bodyColor
             font.family: root.theme.uiFont
             font.pixelSize: root.theme.fontBody
             wrapMode: Text.WordWrap
