@@ -33,6 +33,14 @@ TestCase {
         evidenceModel: testCase.evidenceModel
     }
 
+    // The panel is parented to the TestCase root, whose window qmltestrunner
+    // leaves hidden; Qt propagates `visible` down, so without this every
+    // visibility assertion here would read false and keys would find no focus.
+    function initTestCase() {
+        testCase.visible = true;
+        wait(100);
+    }
+
     function imageRows() {
         return [
             { name: "ws01-cdrive.raw", kind: "RAW", secondary: "RAW · 512 GB",

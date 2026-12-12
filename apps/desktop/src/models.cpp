@@ -34,11 +34,16 @@ QString humanBytes(quint64 bytes) {
     return QString::number(rounded, 'f', 1) + QLatin1Char(' ') + units[unit];
 }
 
+/// The row label for an image format: upper case, with the EWF container's
+/// `EWF1_E01` parser label shown as the `EWF1` the examiner reads.
 QString formatLabel(const QString &format) {
     const QString upper = format.trimmed().toUpper();
     return upper == QStringLiteral("EWF1_E01") ? QStringLiteral("EWF1") : upper;
 }
 
+/// The badge words for a verification state. An empty state draws no badge,
+/// and any state this build does not name reads as unverified rather than
+/// silently passing for a verified image.
 QString verificationText(const QString &state) {
     if (state == QStringLiteral("verified")) {
         return QStringLiteral("Verified");
@@ -49,6 +54,7 @@ QString verificationText(const QString &state) {
     return state.isEmpty() ? QString() : QStringLiteral("Unverified");
 }
 
+/// Whether `state` is one the evidence row draws a badge for.
 bool isVerificationState(const QString &state) {
     return state == QStringLiteral("verified") || state == QStringLiteral("partial")
         || state == QStringLiteral("unverified");

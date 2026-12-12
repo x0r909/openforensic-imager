@@ -101,6 +101,9 @@ Rectangle {
                 hoverEnabled: true
                 // Keep focus on the list so mouse and keyboard select through one path.
                 focusPolicy: Qt.NoFocus
+                // Attached properties belong to the object that reads them, so the
+                // flags below must be read on the delegate rather than in a child.
+                readonly property bool current: ListView.isCurrentItem
                 Accessible.name: name
                 Accessible.description: (secondary.length > 0
                     ? secondary + (verification.length > 0 ? ", " + verification : "")
@@ -108,13 +111,13 @@ Rectangle {
 
                 background: Rectangle {
                     objectName: "rowBackground"
-                    color: ListView.isCurrentItem ? root.theme.selection
+                    color: row.current ? root.theme.selection
                          : row.hovered ? root.theme.raised
                          : "transparent"
 
                     Rectangle {
                         objectName: "selectionRule"
-                        visible: ListView.isCurrentItem
+                        visible: row.current
                         anchors.left: parent.left
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom

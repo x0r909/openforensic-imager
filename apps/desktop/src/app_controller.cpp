@@ -211,7 +211,9 @@ void AppController::startVerification(const QString &imagePath) {
         expected.insert(QStringLiteral("sha256"), m_verificationExpectedSha256);
         algorithms.append(QStringLiteral("sha256"));
     } else {
-        // Nothing to compare against: hash both so the report says so.
+        // Nothing to compare against. The worker rejects a report whose outcome
+        // is not a match, so this job can only fail; both digests are still
+        // requested so the failure names what was hashed.
         algorithms.append(QStringLiteral("sha256"));
         algorithms.append(QStringLiteral("sha1"));
     }
@@ -232,8 +234,9 @@ void AppController::startVerification(const QString &imagePath) {
         emit errorRaised(error);
         return;
     }
-    trackJob(jobId, {QStringLiteral("Verify image"), QStringLiteral("verification"), {},
-                     imagePath, 0, 0, {}});
+    trackJob(jobId,
+             {QStringLiteral("Verify image"), QStringLiteral("verification"), {}, imagePath,
+              0, 0, {}});
     setStatus(QStringLiteral("Verification running"));
 }
 
