@@ -201,7 +201,7 @@ public:
     /// What the examiner has selected, plus the image it belongs to. One record
     /// so the panel renders every selection the same way.
     struct Selection {
-        enum class Kind { None, Image, Partition, File };
+        enum class Kind { None, Image, Partition, Filesystem, File };
 
         Kind kind = Kind::None;
         /// The backend's fields for the selected node.
@@ -210,7 +210,8 @@ public:
         QString trail;
         /// The filesystem kind the entry came from, spelling timestamp semantics.
         QString filesystemKind;
-        QJsonObject image;
+        /// The facts of the image the selection belongs to; empty when the
+        /// selection is not inside an open image.
         ImageFacts imageFacts;
     };
 
@@ -233,11 +234,13 @@ public:
     /// Renders the custom `SELECTION` / `TIMESTAMPS` / `EVIDENCE` / `SOURCE`
     /// rows for `selection`; Kind::None leaves the panel empty.
     void show(const Selection &selection);
-    /// Replaces the image facts of the current selection, so a verification that
-    /// finishes while a file is selected updates `EVIDENCE` without a reset.
+    /// Replaces the image facts of the current selection and recomposes the
+    /// panel, so a verification that finishes while a file is selected updates
+    /// `EVIDENCE`. Does nothing when no selection is shown.
     void setImageFacts(const ImageFacts &facts);
     /// Renders a single labelled group, for a panel that reports an event
-    /// instead of a selection. Values that name a path or a digest are mono.
+    /// instead of a selection. Every value renders mono: these are paths,
+    /// digests, and counts, never prose.
     void showNotice(const QString &group,
                     const QList<QPair<QString, QString>> &facts);
 
@@ -252,11 +255,14 @@ private:
         bool block = false;
     };
 
+    /// Appends one row to `m_rows` without notifying; the caller resets the
+    /// model around the whole composition.
     void appendRow(const QString &group, const QString &key, const QString &value,
                    const QString &provenance = {}, bool monospace = false,
                    bool block = false);
+    /// Appends the `EVIDENCE` and `SOURCE` rows for the selection's image; draws
+    /// nothing when the selection has no image facts.
     void appendImageFacts();
-    void rebuild();
 
     QList<Row> m_rows;
     Selection m_selection;

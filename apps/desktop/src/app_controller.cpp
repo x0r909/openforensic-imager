@@ -416,20 +416,25 @@ void AppController::activateNode(const QVariantMap &node) {
     const QString path = node.value(QStringLiteral("path")).toString();
     const quint64 offset = node.value(QStringLiteral("offset")).toULongLong();
     const QVariantMap payload = node.value(QStringLiteral("payload")).toMap();
-    m_selectedImageId = id;
+    // Every node beneath an image carries that image's id as its parent: a
+    // partition, a filesystem, and the entries listed under it all need it to
+    // name the evidence their properties describe.
+    const QString imageId = node.value(QStringLiteral("image")).toBool()
+        ? id
+        : node.value(QStringLiteral("parentId")).toString();
+    m_selectedImageId = imageId;
     m_selectedImagePath = path;
     if (node.value(QStringLiteral("image")).toBool()) {
         resetFilesystem();
         m_properties.show(propertiesSelection(PropertiesModel::Selection::Kind::Image,
                                              QJsonObject::fromVariantMap(payload), {}, {},
-                                             id));
+                                             imageId));
         setStatus(QStringLiteral("Image selected"));
         analyzePartitions(id, path);
         return;
     }
     if (node.value(QStringLiteral("partition")).toBool()) {
         resetFilesystem();
-        m_selectedImageId = node.value(QStringLiteral("parentId")).toString();
         m_partitionDescription = node.value(QStringLiteral("name")).toString();
         // The filesystem has not been read yet, so the trail stops at the
         // partition: the root crumb needs the kind the backend has not reported.
@@ -438,16 +443,16 @@ void AppController::activateNode(const QVariantMap &node) {
         m_files.setLoading();
         m_properties.show(propertiesSelection(
             PropertiesModel::Selection::Kind::Partition,
-            QJsonObject::fromVariantMap(payload), {}, {}, m_selectedImageId));
-        openFilesystem(m_selectedImageId, id, path, offset);
+            QJsonObject::fromVariantMap(payload), {}, {}, imageId));
+        openFilesystem(imageId, id, path, offset);
         setStatus(QStringLiteral("Opening partition"));
         return;
     }
     if (payload.value(QStringLiteral("kind")).toString().length() > 0) {
         m_filesystemKind = payload.value(QStringLiteral("kind")).toString();
         m_properties.show(propertiesSelection(
-            PropertiesModel::Selection::Kind::Partition,
-            QJsonObject::fromVariantMap(payload), {}, {}, m_selectedImageId));
+            PropertiesModel::Selection::Kind::Filesystem,
+            QJsonObject::fromVariantMap(payload), {}, {}, imageId));
         m_partitionDescription =
             payload.value(QStringLiteral("partition_description")).toString();
         m_partitionCrumb = partitionLabel(m_partitionDescription, m_filesystemKind);
@@ -537,8 +542,13 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
     if (status == QStringLiteral("failed")) {
         // A failed verification proves nothing, so clear a stale Verified badge.
         if (pending.operation == QStringLiteral("verification")) {
-            m_evidence.setVerification(m_evidence.imageIdForPath(pending.path),
-                                       QStringLiteral("unverified"));
+            const QString imageId = m_evidence.imageIdForPath(pending.path);
+            m_evidence.setVerification(imageId, QStringLiteral("unverified"));
+            if (imageId == currentImageId()) {
+                // A failed verification proves nothing: the panel must stop
+                // showing the previous run's state, time, and digests.
+                m_properties.setImageFacts(m_evidence.imageFacts(imageId));
+            }
         }
         // A failed open or listing keeps the examiner where they are and offers
         // Retry; a job for a request they already replaced does not overwrite

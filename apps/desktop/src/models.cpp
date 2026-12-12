@@ -130,10 +130,18 @@ TimestampRow timestampRow(const QString &filesystemKind, const QJsonValue &value
     const QJsonObject object = value.toObject();
     const qint64 seconds =
         object.value(QStringLiteral("seconds_since_epoch")).toVariant().toLongLong();
+    const qint64 nanoseconds =
+        object.value(QStringLiteral("nanoseconds")).toVariant().toLongLong();
     const QString semantics = object.value(QStringLiteral("semantics")).toString();
     const QString system = systemLabel(filesystemKind);
     const QDateTime utc = QDateTime::fromSecsSinceEpoch(seconds, QTimeZone::UTC);
+    // The field that cannot hold the value is the one named, so an examiner can
+    // tell a truncated year from a fractional second that does not exist.
     if (!utc.isValid()) {
+        return {QStringLiteral("Out of range"),
+                QStringLiteral("Out of range (%1 seconds)").arg(system.toLower())};
+    }
+    if (nanoseconds < 0 || nanoseconds >= 1000000000) {
         return {QStringLiteral("Out of range"),
                 QStringLiteral("Out of range (%1 nanoseconds)").arg(system.toLower())};
     }
@@ -459,8 +467,6 @@ void EvidenceTreeModel::setVerification(const QString &imageId, const QString &s
         if (m_visible.at(row).id == imageId) {
             // data() reads the visible copy, not m_nodes.
             m_visible[row].verification = state;
-            m_visible[row].digests = digests;
-            m_visible[row].verifiedAt = verifiedAt;
             const QModelIndex changed = index(row, 0);
             emit dataChanged(changed, changed,
                              {VerificationRole, VerificationToneRole});
@@ -699,6 +705,22 @@ void PropertiesModel::show(const Selection &selection) {
                                       .toVariant().toULongLong()),
                   {}, true);
         break;
+    case Selection::Kind::Filesystem:
+        // The node the examiner opened to list entries: the volume, not a
+        // partition table row, so it names itself and carries the volume facts.
+        appendRow(QStringLiteral("SELECTION"), QStringLiteral("Name"),
+                  QStringLiteral("Filesystem"));
+        appendRow(QStringLiteral("SELECTION"), QStringLiteral("Kind"),
+                  systemLabel(payload.value(QStringLiteral("kind")).toString()));
+        appendRow(QStringLiteral("SELECTION"), QStringLiteral("Offset"),
+                  humanBytes(payload.value(QStringLiteral("offset_bytes"))
+                                 .toVariant().toULongLong()),
+                  {}, true);
+        appendRow(QStringLiteral("SELECTION"), QStringLiteral("Block size"),
+                  QString::number(payload.value(QStringLiteral("block_size"))
+                                      .toVariant().toULongLong()),
+                  {}, true);
+        break;
     case Selection::Kind::File: {
         const QString name = payload.value(QStringLiteral("name")).toString();
         appendRow(QStringLiteral("SELECTION"), QStringLiteral("Name"), name);
@@ -729,8 +751,9 @@ void PropertiesModel::show(const Selection &selection) {
             const TimestampRow row = timestampRow(
                 m_selection.filesystemKind,
                 payload.value(QLatin1String(timestamp.field)));
+            // A timestamp is a technical value, so it reads in mono like a path.
             appendRow(QStringLiteral("TIMESTAMPS"), QLatin1String(timestamp.key),
-                      row.value, row.provenance);
+                      row.value, row.provenance, true);
         }
         break;
     }
@@ -775,8 +798,14 @@ void PropertiesModel::appendImageFacts() {
               image.verification.isEmpty() ? QStringLiteral("Not verified")
                                            : verificationText(image.verification));
     if (image.verifiedAt.isValid()) {
+        // `14:41 UTC · match`, as the reference frame writes it: the time the
+        // verification finished beside the word for its outcome.
+        const QString outcome = image.verification == QStringLiteral("verified")
+            ? QStringLiteral("match")
+            : verificationText(image.verification).toLower();
         appendRow(QStringLiteral("EVIDENCE"), QStringLiteral("Verified"),
-                  image.verifiedAt.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss UTC")));
+                  image.verifiedAt.toString(QStringLiteral("HH:mm UTC"))
+                      + QStringLiteral(" · ") + outcome);
     }
     // Digests read in the order an examiner checks them; SHA-256 is the block the
     // design gives its own lines, because it is the one written in reports.
@@ -800,7 +829,7 @@ void PropertiesModel::appendImageFacts() {
     }
     appendRow(QStringLiteral("SOURCE"), QStringLiteral("Path"), image.path, {}, true);
     appendRow(QStringLiteral("SOURCE"), QStringLiteral("Device"),
-              QStringLiteral("Not recorded"));
+              QStringLiteral("Not recorded"), {}, true);
     appendRow(QStringLiteral("SOURCE"), QStringLiteral("Access"),
               QStringLiteral("Read-only"));
 }

@@ -164,6 +164,10 @@ private slots:
     void propertiesCarryTimestampProvenance();
     void propertiesShowHashesAsMonoBlocks();
     void propertiesEmptyWhenNothingSelected();
+    void propertiesFollowTheFilesystemSelection();
+    void propertiesRefreshWhenVerificationLands();
+    void propertiesNoticeRendersOneGroup();
+    void evidenceImageFactsCarryVerification();
     void taskModelUpdatesProgress();
     void taskModelReportsRunningJobText();
     void windowShowsRunningJobAndReadOnlySource();
@@ -862,13 +866,23 @@ void ModelTests::propertiesCarryTimestampProvenance() {
     QVERIFY(assumed.contains(QStringLiteral("2025-03-11 09:14:22 (local)")));
     QVERIFY(assumed.contains(QStringLiteral("FAT32 local time (assumed)")));
 
-    // A value the calendar cannot hold stays explicit, with its filesystem.
+    // A seconds value the calendar cannot hold stays explicit, and names the
+    // field that overflowed rather than blaming the fraction.
     selection.filesystemKind = QStringLiteral("ext4");
     selection.payload = entryFixture(utcTimestamp(std::numeric_limits<qint64>::max()));
     model.show(selection);
     const QString outOfRange = propertyRow(model, QStringLiteral("Modified"));
     QVERIFY(outOfRange.contains(QStringLiteral("Out of range")));
-    QVERIFY(outOfRange.contains(QStringLiteral("Out of range (ext4 nanoseconds)")));
+    QVERIFY(outOfRange.contains(QStringLiteral("Out of range (ext4 seconds)")));
+
+    // A fractional second outside [0, 1e9) is its own out-of-range case.
+    selection.payload = entryFixture(
+        QJsonObject{{QStringLiteral("seconds_since_epoch"), 1741684462},
+                    {QStringLiteral("nanoseconds"), 2000000000},
+                    {QStringLiteral("semantics"), QStringLiteral("utc")}});
+    model.show(selection);
+    const QString badFraction = propertyRow(model, QStringLiteral("Modified"));
+    QVERIFY(badFraction.contains(QStringLiteral("Out of range (ext4 nanoseconds)")));
 
     // Every timestamp row carries a provenance, including the missing ones.
     selection.payload = entryFixture(utcTimestamp(1741684462));
@@ -900,7 +914,7 @@ void ModelTests::propertiesShowHashesAsMonoBlocks() {
     QCOMPARE(propertyRow(model, QStringLiteral("State")).section(QLatin1Char('|'), 2, 2),
              QStringLiteral("Verified"));
     QVERIFY(propertyRow(model, QStringLiteral("Verified"))
-                .contains(QStringLiteral("2023-11-14 22:13:20 UTC")));
+                .contains(QStringLiteral("22:13 UTC · match")));
     QCOMPARE(propertyRow(model, QStringLiteral("Format")).section(QLatin1Char('|'), 2, 2),
              QStringLiteral("RAW"));
     QCOMPARE(propertyRow(model, QStringLiteral("Size"), QStringLiteral("EVIDENCE"))
@@ -909,6 +923,103 @@ void ModelTests::propertiesShowHashesAsMonoBlocks() {
     QCOMPARE(propertyRow(model, QStringLiteral("Access")).section(QLatin1Char('|'), 2, 2),
              QStringLiteral("Read-only"));
     QVERIFY(propertyRow(model, QStringLiteral("Path")).endsWith(QStringLiteral("|mono|")));
+}
+
+void ModelTests::propertiesFollowTheFilesystemSelection() {
+    // The Filesystem row's id is a child of the image, not the image id itself;
+    // a selection made under it must still describe the evidence.
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = writeRawImage(directory, QByteArray(512, 'A'));
+    QVERIFY(!path.isEmpty());
+
+    FakeBackend backend;
+    AppController controller(&backend);
+    EvidenceTreeModel *evidence = controller.evidenceModel();
+    seedImageAndPartition(evidence, path);
+    evidence->setFilesystem(
+        QStringLiteral("image-1"), QStringLiteral("image-1:partition:1"),
+        QJsonObject{{QStringLiteral("kind"), QStringLiteral("ntfs")},
+                    {QStringLiteral("root_inode"), 5},
+                    {QStringLiteral("block_size"), 4096},
+                    {QStringLiteral("path"), path},
+                    {QStringLiteral("offset_bytes"), 1048576}});
+    controller.activateNode(evidenceNode(evidence, QStringLiteral("Filesystem")));
+
+    // The volume selection names itself and carries the volume facts.
+    QStringList rows = propertyRows(*controller.propertiesModel());
+    QVERIFY2(rows.contains(QStringLiteral("SELECTION|Name|Filesystem|||")),
+             qPrintable(rows.join(QLatin1Char('\n'))));
+    QVERIFY2(rows.contains(QStringLiteral("SELECTION|Block size|4096||mono|")),
+             qPrintable(rows.join(QLatin1Char('\n'))));
+    QVERIFY2(rows.contains(QStringLiteral("EVIDENCE|Name|disk.raw|||")),
+             qPrintable(rows.join(QLatin1Char('\n'))));
+
+    // A file selected under that filesystem keeps EVIDENCE and SOURCE.
+    controller.selectFile(QVariantMap{
+        {QStringLiteral("name"), QStringLiteral("hello.txt")},
+        {QStringLiteral("metadata_address"), 42},
+        {QStringLiteral("size"), 16},
+        {QStringLiteral("metadata_type"), 1},
+        {QStringLiteral("is_directory"), false}});
+    rows = propertyRows(*controller.propertiesModel());
+    QVERIFY2(rows.contains(QStringLiteral("EVIDENCE|Name|disk.raw|||")),
+             qPrintable(rows.join(QLatin1Char('\n'))));
+    QVERIFY2(rows.contains(QStringLiteral("EVIDENCE|State|Unverified|||")),
+             qPrintable(rows.join(QLatin1Char('\n'))));
+    QVERIFY2(rows.contains(QStringLiteral("SOURCE|Access|Read-only|||")),
+             qPrintable(rows.join(QLatin1Char('\n'))));
+}
+
+void ModelTests::propertiesRefreshWhenVerificationLands() {
+    PropertiesModel model;
+    PropertiesModel::Selection selection;
+    selection.kind = PropertiesModel::Selection::Kind::File;
+    selection.payload = entryFixture(utcTimestamp(1741684462));
+    selection.filesystemKind = QStringLiteral("ntfs");
+    model.show(selection);
+    QVERIFY(propertyRow(model, QStringLiteral("State")).isEmpty());
+
+    // The panel keeps the selection and gains the run's facts.
+    model.setImageFacts(imageFixture());
+    QCOMPARE(propertyRow(model, QStringLiteral("State"), QStringLiteral("EVIDENCE"))
+                 .section(QLatin1Char('|'), 2, 2),
+             QStringLiteral("Verified"));
+    QVERIFY(propertyRow(model, QStringLiteral("Verified"))
+                .contains(QStringLiteral("22:13 UTC · match")));
+    QVERIFY(!propertyRow(model, QStringLiteral("SHA-256")).isEmpty());
+    QCOMPARE(propertyRow(model, QStringLiteral("Name")).section(QLatin1Char('|'), 2, 2),
+             QStringLiteral("IMG_2041.jpg"));
+}
+
+void ModelTests::propertiesNoticeRendersOneGroup() {
+    PropertiesModel model;
+    model.showNotice(QStringLiteral("CANCELLED"),
+                     {{QStringLiteral("Retained output"), QStringLiteral("/evidence/acq")}});
+    QCOMPARE(propertyRows(model),
+             QStringList({QStringLiteral("CANCELLED|Retained output|/evidence/acq||mono|")}));
+}
+
+void ModelTests::evidenceImageFactsCarryVerification() {
+    EvidenceTreeModel model;
+    model.setImages({QJsonObject{{QStringLiteral("id"), QStringLiteral("image-1")},
+                                 {QStringLiteral("name"), QStringLiteral("disk.raw")},
+                                 {QStringLiteral("format"), QStringLiteral("raw")},
+                                 {QStringLiteral("path"), QStringLiteral("/evidence/disk.raw")},
+                                 {QStringLiteral("length"), 512}}});
+    const QDateTime at = QDateTime::fromSecsSinceEpoch(1700000000, QTimeZone::UTC);
+    model.setVerification(QStringLiteral("image-1"), QStringLiteral("verified"),
+                          {{QStringLiteral("sha256"), QStringLiteral("9f2c")}}, at);
+    const ImageFacts facts = model.imageFacts(QStringLiteral("image-1"));
+    QCOMPARE(facts.verification, QStringLiteral("verified"));
+    QCOMPARE(facts.verifiedAt, at);
+    QCOMPARE(facts.digests.value(QStringLiteral("sha256")), QStringLiteral("9f2c"));
+    QCOMPARE(facts.length, quint64(512));
+
+    // A failed run clears the digests it would otherwise keep claiming.
+    model.setVerification(QStringLiteral("image-1"), QStringLiteral("unverified"));
+    QVERIFY(model.imageFacts(QStringLiteral("image-1")).digests.isEmpty());
+    QVERIFY(!model.imageFacts(QStringLiteral("image-1")).verifiedAt.isValid());
 }
 
 void ModelTests::propertiesEmptyWhenNothingSelected() {
