@@ -30,6 +30,7 @@ Rectangle {
         spacing: root.theme.space1
 
         Rectangle {
+            objectName: "badgeMarker"
             width: 8
             height: 8
             radius: 1
@@ -38,6 +39,7 @@ Rectangle {
         }
 
         Text {
+            objectName: "badgeLabel"
             text: root.text
             textFormat: Text.PlainText
             color: root.toneColor

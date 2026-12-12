@@ -6,6 +6,10 @@
 #include <QList>
 #include <QString>
 
+/// Maps verification `outcomes` to `verified`, `partial`, or `unverified`:
+/// every digest matched, some matched and none failed, otherwise none.
+QString verificationStateFromOutcomes(const QJsonObject &outcomes);
+
 class EvidenceTreeModel : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(int evidenceCount READ evidenceCount NOTIFY countChanged)
@@ -13,11 +17,13 @@ class EvidenceTreeModel : public QAbstractListModel {
 public:
     enum Role {
         NameRole = Qt::UserRole + 1,
-        KindRole,
         DepthRole,
         ExpandableRole,
         ExpandedRole,
         NodeIdRole,
+        SecondaryRole,
+        VerificationRole,
+        VerificationToneRole,
     };
 
     explicit EvidenceTreeModel(QObject *parent = nullptr);
@@ -34,6 +40,11 @@ public:
     void setImages(const QJsonArray &images);
     void setPartitions(const QString &imageId, const QJsonArray &partitions);
     void setFilesystem(const QString &imageId, const QJsonObject &filesystem);
+    /// Returns the id of the open image whose source resolves to `path`, or empty.
+    QString imageIdForPath(const QString &path) const;
+    /// Updates one image's badge in place, without a model reset, so the open row
+    /// keeps its expansion and selection. Unknown ids and states are ignored.
+    void setVerification(const QString &imageId, const QString &state);
 
 signals:
     void countChanged();
@@ -44,6 +55,8 @@ private:
         QString parentId;
         QString name;
         QString kind;
+        QString secondary;
+        QString verification;
         int depth = 0;
         bool expandable = false;
         bool expanded = false;

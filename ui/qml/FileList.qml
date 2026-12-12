@@ -81,6 +81,7 @@ Rectangle {
 
         ListView {
             id: list
+            objectName: "fileList"
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.margins: root.theme.space3
@@ -107,14 +108,19 @@ Rectangle {
                 hoverEnabled: true
                 Accessible.name: name
                 Accessible.description: typeText + ", " + statusText
+                // Attached properties belong to the object that reads them, so this
+                // flag must be read on the delegate rather than in a child.
+                readonly property bool current: ListView.isCurrentItem
 
                 background: Rectangle {
-                    color: ListView.isCurrentItem ? root.theme.selection
+                    objectName: "rowBackground"
+                    color: row.current ? root.theme.selection
                          : row.hovered ? root.theme.raised
                          : "transparent"
 
                     Rectangle {
-                        visible: ListView.isCurrentItem
+                        objectName: "selectionRule"
+                        visible: row.current
                         anchors.left: parent.left
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
