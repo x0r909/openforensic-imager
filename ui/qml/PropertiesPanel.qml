@@ -31,6 +31,7 @@ Rectangle {
 
         ListView {
             id: list
+            objectName: "propertyList"
             visible: root.propertiesModel.rowCount() > 0
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -51,10 +52,12 @@ Rectangle {
                 required property string value
                 required property string provenance
                 required property bool monospace
+                required property bool block
                 width: ListView.view.width
                 spacing: root.theme.space1
 
                 Text {
+                    objectName: "propertyGroup"
                     visible: propertyRow.groupStart
                     width: parent.width
                     text: propertyRow.group
@@ -67,6 +70,7 @@ Rectangle {
                 }
 
                 RowLayout {
+                    visible: !propertyRow.block
                     width: parent.width
                     spacing: root.theme.space2
                     Text {
@@ -86,10 +90,41 @@ Rectangle {
                         font.pixelSize: root.theme.fontCaption
                         wrapMode: Text.WrapAnywhere
                         Layout.fillWidth: true
+                        objectName: "propertyValue"
+                    }
+                }
+
+                // A digest long enough to matter gets its own lines under the
+                // key: never elided, wrapped at any character, in mono.
+                Column {
+                    visible: propertyRow.block
+                    objectName: "propertyBlock"
+                    width: parent.width
+                    spacing: root.theme.space1
+
+                    Text {
+                        text: propertyRow.key
+                        textFormat: Text.PlainText
+                        color: root.theme.textMuted
+                        font.family: root.theme.uiFont
+                        font.pixelSize: root.theme.fontCaption
+                    }
+
+                    Text {
+                        objectName: "propertyBlockValue"
+                        text: propertyRow.value
+                        textFormat: Text.PlainText
+                        color: root.theme.text
+                        font.family: root.theme.monoFont
+                        font.pixelSize: root.theme.fontCaption
+                        width: parent.width
+                        wrapMode: Text.WrapAnywhere
+                        elide: Text.ElideNone
                     }
                 }
 
                 Text {
+                    objectName: "propertyProvenance"
                     visible: propertyRow.provenance.length > 0
                     width: parent.width
                     text: propertyRow.provenance

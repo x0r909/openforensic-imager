@@ -86,22 +86,70 @@ QString composeBreadcrumb(const QStringList &segments) {
     return parts.join(QStringLiteral(" / "));
 }
 
-QString timestampValue(const QJsonValue &value) {
+/// The filesystem as the design names it in a provenance line: `NTFS`, `FAT32`,
+/// `exFAT`, `Ext4`, or the backend's own token when this build does not know it.
+QString systemLabel(const QString &kind) {
+    if (kind == QStringLiteral("ntfs")) {
+        return QStringLiteral("NTFS");
+    }
+    if (kind == QStringLiteral("fat32")) {
+        return QStringLiteral("FAT32");
+    }
+    if (kind == QStringLiteral("fat16")) {
+        return QStringLiteral("FAT16");
+    }
+    if (kind == QStringLiteral("fat12")) {
+        return QStringLiteral("FAT12");
+    }
+    if (kind == QStringLiteral("exfat")) {
+        return QStringLiteral("exFAT");
+    }
+    if (kind == QStringLiteral("ext2")) {
+        return QStringLiteral("Ext2");
+    }
+    if (kind == QStringLiteral("ext3")) {
+        return QStringLiteral("Ext3");
+    }
+    if (kind == QStringLiteral("ext4")) {
+        return QStringLiteral("Ext4");
+    }
+    return kind.isEmpty() ? QStringLiteral("Unknown filesystem") : kind;
+}
+
+/// A timestamp as `value` and `provenance`: the source semantics are shown, never
+/// normalized, so an assumed or truncated value can be read as such (ADR-007).
+struct TimestampRow {
+    QString value;
+    QString provenance;
+};
+
+TimestampRow timestampRow(const QString &filesystemKind, const QJsonValue &value) {
     if (!value.isObject()) {
-        return QStringLiteral("Unavailable");
+        return {QStringLiteral("Unavailable"), QStringLiteral("Not recorded")};
     }
     const QJsonObject object = value.toObject();
-    const qint64 seconds = object.value(QStringLiteral("seconds_since_epoch")).toVariant().toLongLong();
+    const qint64 seconds =
+        object.value(QStringLiteral("seconds_since_epoch")).toVariant().toLongLong();
     const QString semantics = object.value(QStringLiteral("semantics")).toString();
+    const QString system = systemLabel(filesystemKind);
     const QDateTime utc = QDateTime::fromSecsSinceEpoch(seconds, QTimeZone::UTC);
     if (!utc.isValid()) {
-        return QStringLiteral("Out of range (%1)").arg(semantics);
+        return {QStringLiteral("Out of range"),
+                QStringLiteral("Out of range (%1 nanoseconds)").arg(system.toLower())};
     }
-    const QString rendered = utc.toString(Qt::ISODateWithMs);
+    const QString rendered = utc.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
     if (semantics == QStringLiteral("utc")) {
-        return rendered + QStringLiteral(" UTC");
+        const QString provenance =
+            filesystemKind == QStringLiteral("ntfs")
+            ? QStringLiteral("NTFS $STANDARD_INFORMATION (UTC)")
+            : QStringLiteral("%1 (UTC)").arg(system);
+        return {rendered + QStringLiteral(" UTC"), provenance};
     }
-    return rendered + QStringLiteral(" (%1)").arg(semantics);
+    if (semantics == QStringLiteral("local_wall_clock")) {
+        return {rendered + QStringLiteral(" (local)"),
+                QStringLiteral("%1 local time (assumed)").arg(system)};
+    }
+    return {rendered, QStringLiteral("%1 semantics unknown").arg(system)};
 }
 
 } // namespace
@@ -373,20 +421,46 @@ QString EvidenceTreeModel::imageIdForPath(const QString &path) const {
     return {};
 }
 
-void EvidenceTreeModel::setVerification(const QString &imageId, const QString &state) {
+ImageFacts EvidenceTreeModel::imageFacts(const QString &imageId) const {
+    const int stored = indexOf(imageId);
+    if (stored < 0 || !m_nodes.at(stored).image) {
+        return {};
+    }
+    const Node &node = m_nodes.at(stored);
+    ImageFacts facts;
+    facts.name = node.name;
+    facts.format = node.payload.value(QStringLiteral("format")).toString();
+    facts.length = node.payload.value(QStringLiteral("length")).toVariant().toULongLong();
+    facts.path = node.path;
+    facts.verification = node.verification;
+    facts.verifiedAt = node.verifiedAt;
+    facts.digests = node.digests;
+    return facts;
+}
+
+void EvidenceTreeModel::setVerification(const QString &imageId, const QString &state,
+                                        const QHash<QString, QString> &digests,
+                                        const QDateTime &verifiedAt) {
     if (!isVerificationState(state)) {
         return;
     }
     const int stored = indexOf(imageId);
-    if (stored < 0 || !m_nodes.at(stored).image
-        || m_nodes.at(stored).verification == state) {
+    if (stored < 0 || !m_nodes.at(stored).image) {
         return;
     }
+    if (m_nodes.at(stored).verification == state && m_nodes.at(stored).digests == digests
+        && m_nodes.at(stored).verifiedAt == verifiedAt) {
+        return;
+    }
+    m_nodes[stored].digests = digests;
+    m_nodes[stored].verifiedAt = verifiedAt;
     m_nodes[stored].verification = state;
     for (int row = 0; row < m_visible.size(); ++row) {
         if (m_visible.at(row).id == imageId) {
             // data() reads the visible copy, not m_nodes.
             m_visible[row].verification = state;
+            m_visible[row].digests = digests;
+            m_visible[row].verifiedAt = verifiedAt;
             const QModelIndex changed = index(row, 0);
             emit dataChanged(changed, changed,
                              {VerificationRole, VerificationToneRole});
@@ -551,6 +625,7 @@ QVariant PropertiesModel::data(const QModelIndex &index, int role) const {
     case ValueRole: return row.value;
     case ProvenanceRole: return row.provenance;
     case MonospaceRole: return row.monospace;
+    case BlockRole: return row.block;
     default: return {};
     }
 }
@@ -563,18 +638,13 @@ QHash<int, QByteArray> PropertiesModel::roleNames() const {
         {ValueRole, "value"},
         {ProvenanceRole, "provenance"},
         {MonospaceRole, "monospace"},
+        {BlockRole, "block"},
     };
 }
 
-void PropertiesModel::clear() {
-    beginResetModel();
-    m_rows.clear();
-    endResetModel();
-}
-
-void PropertiesModel::append(const QString &group, const QString &key,
-                             const QString &value, const QString &provenance,
-                             bool monospace) {
+void PropertiesModel::appendRow(const QString &group, const QString &key,
+                                const QString &value, const QString &provenance,
+                                bool monospace, bool block) {
     Row row;
     row.group = group;
     row.groupStart = m_rows.isEmpty() || m_rows.last().group != group;
@@ -582,60 +652,157 @@ void PropertiesModel::append(const QString &group, const QString &key,
     row.value = value;
     row.provenance = provenance;
     row.monospace = monospace;
-    beginInsertRows({}, m_rows.size(), m_rows.size());
+    row.block = block;
     m_rows.append(row);
-    endInsertRows();
 }
 
-void PropertiesModel::setFromImage(const QString &path) {
-    clear();
-    append(QStringLiteral("Source"), QStringLiteral("Path"), path, {}, true);
-    append(QStringLiteral("Source"), QStringLiteral("Access"),
-           QStringLiteral("Read-only"));
+void PropertiesModel::show(const Selection &selection) {
+    beginResetModel();
+    m_selection = selection;
+    m_rows.clear();
+    const QJsonObject &payload = m_selection.payload;
+    switch (m_selection.kind) {
+    case Selection::Kind::None:
+        break;
+    case Selection::Kind::Image:
+        appendRow(QStringLiteral("SELECTION"), QStringLiteral("Name"),
+                  payload.value(QStringLiteral("name")).toString());
+        appendRow(QStringLiteral("SELECTION"), QStringLiteral("Format"),
+                  formatLabel(payload.value(QStringLiteral("format")).toString()));
+        appendRow(QStringLiteral("SELECTION"), QStringLiteral("Size"),
+                  humanBytes(payload.value(QStringLiteral("length")).toVariant().toULongLong()));
+        break;
+    case Selection::Kind::Partition:
+        appendRow(QStringLiteral("SELECTION"), QStringLiteral("Name"),
+                  payload.value(QStringLiteral("description")).toString());
+        appendRow(QStringLiteral("SELECTION"), QStringLiteral("Kind"),
+                  systemLabel(payload.value(QStringLiteral("kind")).toString()));
+        appendRow(QStringLiteral("SELECTION"), QStringLiteral("Offset"),
+                  humanBytes(payload.value(QStringLiteral("offset_bytes"))
+                                 .toVariant().toULongLong()),
+                  {}, true);
+        appendRow(QStringLiteral("SELECTION"), QStringLiteral("Length"),
+                  humanBytes(payload.value(QStringLiteral("length_bytes"))
+                                 .toVariant().toULongLong()));
+        if (payload.contains(QStringLiteral("block_size"))) {
+            appendRow(QStringLiteral("SELECTION"), QStringLiteral("Block size"),
+                      QString::number(payload.value(QStringLiteral("block_size"))
+                                          .toVariant().toULongLong()),
+                      {}, true);
+        }
+        appendRow(QStringLiteral("SELECTION"), QStringLiteral("Start sector"),
+                  QString::number(payload.value(QStringLiteral("start_sector"))
+                                      .toVariant().toULongLong()),
+                  {}, true);
+        appendRow(QStringLiteral("SELECTION"), QStringLiteral("Sectors"),
+                  QString::number(payload.value(QStringLiteral("sector_count"))
+                                      .toVariant().toULongLong()),
+                  {}, true);
+        break;
+    case Selection::Kind::File: {
+        const QString name = payload.value(QStringLiteral("name")).toString();
+        appendRow(QStringLiteral("SELECTION"), QStringLiteral("Name"), name);
+        if (!m_selection.trail.isEmpty()) {
+            appendRow(QStringLiteral("SELECTION"), QStringLiteral("Path"),
+                      m_selection.trail + QLatin1Char('/') + name, {}, true);
+        }
+        appendRow(QStringLiteral("SELECTION"), QStringLiteral("Size"),
+                  humanBytes(payload.value(QStringLiteral("size")).toVariant().toULongLong()));
+        appendRow(QStringLiteral("SELECTION"), QStringLiteral("Status"),
+                  fileStatusText(fileStatusOf(payload)));
+        appendRow(QStringLiteral("SELECTION"), QStringLiteral("Metadata"),
+                  QString::number(payload.value(QStringLiteral("metadata_address"))
+                                      .toVariant().toULongLong()),
+                  {}, true);
+        // The design's order: created, modified, accessed, entry modified. Each
+        // timestamp carries its own provenance rather than one shared note.
+        const struct {
+            const char *key;
+            const char *field;
+        } timestamps[] = {
+            {"Created", "crtime"},
+            {"Modified", "mtime"},
+            {"Accessed", "atime"},
+            {"Entry modified", "ctime"},
+        };
+        for (const auto &timestamp : timestamps) {
+            const TimestampRow row = timestampRow(
+                m_selection.filesystemKind,
+                payload.value(QLatin1String(timestamp.field)));
+            appendRow(QStringLiteral("TIMESTAMPS"), QLatin1String(timestamp.key),
+                      row.value, row.provenance);
+        }
+        break;
+    }
+    }
+    appendImageFacts();
+    endResetModel();
 }
 
-void PropertiesModel::setFromPartition(const QJsonObject &partition) {
-    clear();
-    append(QStringLiteral("Partition"), QStringLiteral("Description"),
-           partition.value(QStringLiteral("description")).toString());
-    append(QStringLiteral("Partition"), QStringLiteral("Start sector"),
-           QString::number(partition.value(QStringLiteral("start_sector")).toVariant().toULongLong()),
-           {}, true);
-    append(QStringLiteral("Partition"), QStringLiteral("Sectors"),
-           QString::number(partition.value(QStringLiteral("sector_count")).toVariant().toULongLong()),
-           {}, true);
-    append(QStringLiteral("Partition"), QStringLiteral("Byte offset"),
-           humanBytes(partition.value(QStringLiteral("offset_bytes")).toVariant().toULongLong()),
-           {}, true);
-    append(QStringLiteral("Partition"), QStringLiteral("Length"),
-           humanBytes(partition.value(QStringLiteral("length_bytes")).toVariant().toULongLong()));
+void PropertiesModel::setImageFacts(const ImageFacts &facts) {
+    if (m_selection.kind == Selection::Kind::None) {
+        return;
+    }
+    // Recompose the whole panel through `show`, so `EVIDENCE` cannot drift from
+    // the selection rows it sits under.
+    Selection selection = m_selection;
+    selection.imageFacts = facts;
+    show(selection);
 }
 
-void PropertiesModel::setFromEntry(const QJsonObject &entry) {
-    clear();
-    append(QStringLiteral("Name"), QStringLiteral("Name"),
-           entry.value(QStringLiteral("name")).toString());
-    append(QStringLiteral("Name"), QStringLiteral("Metadata address"),
-           QString::number(entry.value(QStringLiteral("metadata_address")).toVariant().toULongLong()),
-           {}, true);
-    append(QStringLiteral("Name"), QStringLiteral("Parent address"),
-           QString::number(entry.value(QStringLiteral("parent_address")).toVariant().toULongLong()),
-           {}, true);
-    append(QStringLiteral("Content"), QStringLiteral("Size"),
-           humanBytes(entry.value(QStringLiteral("size")).toVariant().toULongLong()));
-    append(QStringLiteral("Content"), QStringLiteral("Type"),
-           objectType(entry.value(QStringLiteral("metadata_type")).toVariant().toUInt()));
-    append(QStringLiteral("Content"), QStringLiteral("Status"),
-           fileStatusText(fileStatusOf(entry)));
-    append(QStringLiteral("Timestamps"), QStringLiteral("Modified"),
-           timestampValue(entry.value(QStringLiteral("mtime"))),
-           QStringLiteral("Source semantics are preserved; no timezone is invented."));
-    append(QStringLiteral("Timestamps"), QStringLiteral("Accessed"),
-           timestampValue(entry.value(QStringLiteral("atime"))));
-    append(QStringLiteral("Timestamps"), QStringLiteral("Changed"),
-           timestampValue(entry.value(QStringLiteral("ctime"))));
-    append(QStringLiteral("Timestamps"), QStringLiteral("Created"),
-           timestampValue(entry.value(QStringLiteral("crtime"))));
+void PropertiesModel::showNotice(const QString &group,
+                                 const QList<QPair<QString, QString>> &facts) {
+    beginResetModel();
+    m_selection = {};
+    m_rows.clear();
+    for (const auto &fact : facts) {
+        appendRow(group, fact.first, fact.second, {}, true);
+    }
+    endResetModel();
+}
+
+void PropertiesModel::appendImageFacts() {
+    const ImageFacts &image = m_selection.imageFacts;
+    if (image.name.isEmpty() && image.path.isEmpty()) {
+        return;
+    }
+    appendRow(QStringLiteral("EVIDENCE"), QStringLiteral("Name"), image.name);
+    appendRow(QStringLiteral("EVIDENCE"), QStringLiteral("Format"),
+              formatLabel(image.format));
+    appendRow(QStringLiteral("EVIDENCE"), QStringLiteral("Size"),
+              humanBytes(image.length));
+    appendRow(QStringLiteral("EVIDENCE"), QStringLiteral("State"),
+              image.verification.isEmpty() ? QStringLiteral("Not verified")
+                                           : verificationText(image.verification));
+    if (image.verifiedAt.isValid()) {
+        appendRow(QStringLiteral("EVIDENCE"), QStringLiteral("Verified"),
+                  image.verifiedAt.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss UTC")));
+    }
+    // Digests read in the order an examiner checks them; SHA-256 is the block the
+    // design gives its own lines, because it is the one written in reports.
+    static const struct {
+        const char *algorithm;
+        const char *label;
+    } algorithms[] = {
+        {"md5", "MD5"},
+        {"sha1", "SHA-1"},
+        {"sha256", "SHA-256"},
+        {"sha512", "SHA-512"},
+    };
+    for (const auto &algorithm : algorithms) {
+        const QString digest = image.digests.value(QLatin1String(algorithm.algorithm));
+        if (digest.isEmpty()) {
+            continue;
+        }
+        const QString label = QLatin1String(algorithm.label);
+        appendRow(QStringLiteral("EVIDENCE"), label, digest, {}, true,
+                  label == QStringLiteral("SHA-256"));
+    }
+    appendRow(QStringLiteral("SOURCE"), QStringLiteral("Path"), image.path, {}, true);
+    appendRow(QStringLiteral("SOURCE"), QStringLiteral("Device"),
+              QStringLiteral("Not recorded"));
+    appendRow(QStringLiteral("SOURCE"), QStringLiteral("Access"),
+              QStringLiteral("Read-only"));
 }
 
 TaskModel::TaskModel(QObject *parent) : QAbstractListModel(parent) {}

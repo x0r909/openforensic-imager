@@ -420,7 +420,9 @@ void AppController::activateNode(const QVariantMap &node) {
     m_selectedImagePath = path;
     if (node.value(QStringLiteral("image")).toBool()) {
         resetFilesystem();
-        m_properties.setFromImage(path);
+        m_properties.show(propertiesSelection(PropertiesModel::Selection::Kind::Image,
+                                             QJsonObject::fromVariantMap(payload), {}, {},
+                                             id));
         setStatus(QStringLiteral("Image selected"));
         analyzePartitions(id, path);
         return;
@@ -434,13 +436,18 @@ void AppController::activateNode(const QVariantMap &node) {
         m_files.setBreadcrumb(QFileInfo(m_selectedImagePath).fileName(),
                               m_partitionDescription, {});
         m_files.setLoading();
-        m_properties.setFromPartition(QJsonObject::fromVariantMap(payload));
+        m_properties.show(propertiesSelection(
+            PropertiesModel::Selection::Kind::Partition,
+            QJsonObject::fromVariantMap(payload), {}, {}, m_selectedImageId));
         openFilesystem(m_selectedImageId, id, path, offset);
         setStatus(QStringLiteral("Opening partition"));
         return;
     }
     if (payload.value(QStringLiteral("kind")).toString().length() > 0) {
         m_filesystemKind = payload.value(QStringLiteral("kind")).toString();
+        m_properties.show(propertiesSelection(
+            PropertiesModel::Selection::Kind::Partition,
+            QJsonObject::fromVariantMap(payload), {}, {}, m_selectedImageId));
         m_partitionDescription =
             payload.value(QStringLiteral("partition_description")).toString();
         m_partitionCrumb = partitionLabel(m_partitionDescription, m_filesystemKind);
@@ -454,7 +461,10 @@ void AppController::activateNode(const QVariantMap &node) {
 }
 
 void AppController::selectFile(const QVariantMap &entry) {
-    m_properties.setFromEntry(QJsonObject::fromVariantMap(entry));
+    m_properties.show(propertiesSelection(PropertiesModel::Selection::Kind::File,
+                                         QJsonObject::fromVariantMap(entry),
+                                         m_files.breadcrumb(), m_filesystemKind,
+                                         currentImageId()));
     if (!entry.value(QStringLiteral("is_directory")).toBool()) {
         m_viewer.setLoading(QStringLiteral("Loading preview"));
         loadPreview(entry, QStringLiteral("hex"));
@@ -549,9 +559,8 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
         const QJsonObject retained = snapshot.value(QStringLiteral("result")).toObject();
         const QString staging = retained.value(QStringLiteral("staging_path")).toString();
         if (!staging.isEmpty() && retained.value(QStringLiteral("retained")).toBool()) {
-            m_properties.clear();
-            m_properties.append(QStringLiteral("Cancelled"), QStringLiteral("Retained output"),
-                                staging, {}, true);
+            m_properties.showNotice(QStringLiteral("CANCELLED"),
+                                    {{QStringLiteral("Retained output"), staging}});
             setStatus(QStringLiteral("Task cancelled; partial output retained"));
         } else {
             setStatus(QStringLiteral("Task cancelled"));
@@ -574,7 +583,9 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
         m_selectedImageId = imageId;
         m_selectedImagePath = pending.path;
         resetFilesystem();
-        m_properties.setFromImage(pending.path);
+        m_properties.show(propertiesSelection(
+            PropertiesModel::Selection::Kind::Image, images.first().toObject(), {}, {},
+            imageId));
         analyzePartitions(imageId, pending.path);
         setStatus(QStringLiteral("Image opened read-only"));
     } else if (pending.operation == QStringLiteral("partition_analysis")) {
@@ -627,21 +638,19 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
         const QJsonObject report = result.value(QStringLiteral("report")).toObject();
         const QJsonObject outcomes = report.value(QStringLiteral("outcomes")).toObject();
         const QString state = verificationStateFromOutcomes(outcomes);
-        QStringList parts;
-        for (auto it = outcomes.begin(); it != outcomes.end(); ++it) {
-            parts.append(it.key().toUpper() + QStringLiteral(": ")
-                         + it.value().toString());
+        QHash<QString, QString> digests;
+        const QJsonObject computed = report.value(QStringLiteral("computed")).toObject();
+        for (auto it = computed.begin(); it != computed.end(); ++it) {
+            digests.insert(it.key().toLower(), it.value().toString());
         }
-        m_properties.clear();
-        m_properties.append(QStringLiteral("Verification"), QStringLiteral("Image"),
-                            report.value(QStringLiteral("path")).toString(), {}, true);
-        for (const QString &part : parts) {
-            const int split = part.indexOf(QStringLiteral(": "));
-            m_properties.append(QStringLiteral("Verification"), part.left(split),
-                                part.mid(split + 2));
+        // The open image may have been reopened while the job ran, so the badge
+        // and the panel follow the image the report names, not the selection.
+        const QString imageId = m_evidence.imageIdForPath(pending.path);
+        const QDateTime verifiedAt = QDateTime::currentDateTimeUtc();
+        m_evidence.setVerification(imageId, state, digests, verifiedAt);
+        if (imageId == currentImageId()) {
+            m_properties.setImageFacts(m_evidence.imageFacts(imageId));
         }
-        // The open image may have been reopened while the job ran.
-        m_evidence.setVerification(m_evidence.imageIdForPath(pending.path), state);
         if (state == QStringLiteral("verified")) {
             setStatus(QStringLiteral("Verification completed · Verified"));
         } else if (state == QStringLiteral("partial")) {
@@ -732,4 +741,17 @@ QString AppController::caseAuditPath() const {
 
 QString AppController::currentImageId() const {
     return m_selectedImageId;
+}
+
+PropertiesModel::Selection AppController::propertiesSelection(
+    PropertiesModel::Selection::Kind kind, const QJsonObject &payload,
+    const QString &trail, const QString &filesystemKind,
+    const QString &imageId) const {
+    PropertiesModel::Selection selection;
+    selection.kind = kind;
+    selection.payload = payload;
+    selection.trail = trail;
+    selection.filesystemKind = filesystemKind;
+    selection.imageFacts = m_evidence.imageFacts(imageId);
+    return selection;
 }

@@ -168,6 +168,12 @@ private:
     QString rootCrumb() const;
     /// Whether `jobId` is the request the file panel is waiting on.
     bool isCurrentPanelRequest(const QString &jobId) const;
+    /// The panel selection for `payload`, carrying the image facts of `imageId`
+    /// so `EVIDENCE` and `SOURCE` always describe the image the node belongs to.
+    PropertiesModel::Selection propertiesSelection(
+        PropertiesModel::Selection::Kind kind, const QJsonObject &payload,
+        const QString &trail, const QString &filesystemKind,
+        const QString &imageId) const;
     void loadPreview(const QVariantMap &entry, const QString &tab);
     QString currentImageId() const;
     QString caseAuditPath() const;

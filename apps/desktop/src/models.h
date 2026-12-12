@@ -16,6 +16,19 @@ QString verificationStateFromOutcomes(const QJsonObject &outcomes);
 /// spell it the same way.
 enum class FileStatus { Allocated, Deleted, UnknownMetadata };
 
+/// What the properties panel can say about an image without guessing: identity
+/// the backend reported, plus the digests and time of the last verification the
+/// desktop app observed.
+struct ImageFacts {
+    QString name;
+    QString format;
+    quint64 length = 0;
+    QString path;
+    QString verification;
+    QDateTime verifiedAt;
+    QHash<QString, QString> digests;
+};
+
 /// Classifies one backend entry by its deletion flag and TSK metadata type.
 FileStatus fileStatusOf(const QJsonObject &entry);
 /// The words a row and the properties panel show for `status`.
@@ -56,9 +69,15 @@ public:
                        const QJsonObject &filesystem);
     /// Returns the id of the open image whose source resolves to `path`, or empty.
     QString imageIdForPath(const QString &path) const;
-    /// Updates one image's badge in place, without a model reset, so the open row
-    /// keeps its expansion and selection. Unknown ids and states are ignored.
-    void setVerification(const QString &imageId, const QString &state);
+    /// Updates one image's badge and digests in place, without a model reset, so
+    /// the open row keeps its expansion and selection. Unknown ids and states are
+    /// ignored.
+    void setVerification(const QString &imageId, const QString &state,
+                         const QHash<QString, QString> &digests = {},
+                         const QDateTime &verifiedAt = {});
+    /// The facts the properties panel shows for the image `imageId`; empty when
+    /// no such image is open.
+    ImageFacts imageFacts(const QString &imageId) const;
 
 signals:
     void countChanged();
@@ -78,6 +97,8 @@ private:
         bool partition = false;
         QString path;
         quint64 offset = 0;
+        QHash<QString, QString> digests;
+        QDateTime verifiedAt;
         QJsonObject payload;
     };
 
@@ -177,6 +198,22 @@ class PropertiesModel : public QAbstractListModel {
     Q_OBJECT
 
 public:
+    /// What the examiner has selected, plus the image it belongs to. One record
+    /// so the panel renders every selection the same way.
+    struct Selection {
+        enum class Kind { None, Image, Partition, File };
+
+        Kind kind = Kind::None;
+        /// The backend's fields for the selected node.
+        QJsonObject payload;
+        /// The image / partition / directory trail the selection sits in.
+        QString trail;
+        /// The filesystem kind the entry came from, spelling timestamp semantics.
+        QString filesystemKind;
+        QJsonObject image;
+        ImageFacts imageFacts;
+    };
+
     enum Role {
         GroupRole = Qt::UserRole + 1,
         GroupStartRole,
@@ -184,6 +221,7 @@ public:
         ValueRole,
         ProvenanceRole,
         MonospaceRole,
+        BlockRole,
     };
 
     explicit PropertiesModel(QObject *parent = nullptr);
@@ -192,12 +230,16 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    void clear();
-    void append(const QString &group, const QString &key, const QString &value,
-                const QString &provenance = {}, bool monospace = false);
-    void setFromEntry(const QJsonObject &entry);
-    void setFromPartition(const QJsonObject &partition);
-    void setFromImage(const QString &path);
+    /// Renders the custom `SELECTION` / `TIMESTAMPS` / `EVIDENCE` / `SOURCE`
+    /// rows for `selection`; Kind::None leaves the panel empty.
+    void show(const Selection &selection);
+    /// Replaces the image facts of the current selection, so a verification that
+    /// finishes while a file is selected updates `EVIDENCE` without a reset.
+    void setImageFacts(const ImageFacts &facts);
+    /// Renders a single labelled group, for a panel that reports an event
+    /// instead of a selection. Values that name a path or a digest are mono.
+    void showNotice(const QString &group,
+                    const QList<QPair<QString, QString>> &facts);
 
 private:
     struct Row {
@@ -207,9 +249,17 @@ private:
         QString value;
         QString provenance;
         bool monospace = false;
+        bool block = false;
     };
 
+    void appendRow(const QString &group, const QString &key, const QString &value,
+                   const QString &provenance = {}, bool monospace = false,
+                   bool block = false);
+    void appendImageFacts();
+    void rebuild();
+
     QList<Row> m_rows;
+    Selection m_selection;
 };
 
 class TaskModel : public QAbstractListModel {

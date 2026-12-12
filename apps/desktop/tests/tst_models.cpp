@@ -160,7 +160,10 @@ private slots:
     void filePanelRetriesTheFailedRequest();
     void filePanelKeepsTheNewestRequest();
     void filePanelReportsAnOpenThatNeverStarted();
-    void propertiesExposeTimestampProvenance();
+    void propertiesGroupAFileSelection();
+    void propertiesCarryTimestampProvenance();
+    void propertiesShowHashesAsMonoBlocks();
+    void propertiesEmptyWhenNothingSelected();
     void taskModelUpdatesProgress();
     void taskModelReportsRunningJobText();
     void windowShowsRunningJobAndReadOnlySource();
@@ -732,25 +735,191 @@ void ModelTests::filePanelReportsAnOpenThatNeverStarted() {
     QVERIFY(controller.fileModel()->loading());
 }
 
-void ModelTests::propertiesExposeTimestampProvenance() {
-    PropertiesModel model;
-    model.setFromEntry(
-        QJsonObject{{QStringLiteral("name"), QStringLiteral("hello.txt")},
-                    {QStringLiteral("metadata_address"), 42},
-                    {QStringLiteral("parent_address"), 2},
-                    {QStringLiteral("size"), 16},
-                    {QStringLiteral("metadata_type"), 1},
-                    {QStringLiteral("deleted"), false},
-                    {QStringLiteral("mtime"),
-                     QJsonObject{{QStringLiteral("seconds_since_epoch"), 1700000000},
-                                 {QStringLiteral("nanoseconds"), 0},
-                                 {QStringLiteral("semantics"), QStringLiteral("utc")}}}});
+namespace {
 
-    QString provenance;
+/// The rows of `model` as `group|key|value|provenance|mono|block`, so a test can
+/// name the panel's content without walking roles one by one.
+QStringList propertyRows(const PropertiesModel &model) {
+    QStringList rows;
     for (int row = 0; row < model.rowCount(); ++row) {
-        provenance += model.data(model.index(row), PropertiesModel::ProvenanceRole).toString();
+        const QModelIndex index = model.index(row);
+        rows.append(QStringList{
+                        index.data(PropertiesModel::GroupRole).toString(),
+                        index.data(PropertiesModel::KeyRole).toString(),
+                        index.data(PropertiesModel::ValueRole).toString(),
+                        index.data(PropertiesModel::ProvenanceRole).toString(),
+                        index.data(PropertiesModel::MonospaceRole).toBool() ? "mono" : "",
+                        index.data(PropertiesModel::BlockRole).toBool() ? "block" : ""}
+                        .join(QLatin1Char('|')));
     }
-    QVERIFY(provenance.contains(QStringLiteral("semantics")));
+    return rows;
+}
+
+/// The first row named `key`, restricted to `group` when one is given: `Size`
+/// appears under both `SELECTION` and `EVIDENCE`.
+QString propertyRow(const PropertiesModel &model, const QString &key,
+                    const QString &group = {}) {
+    for (const QString &row : propertyRows(model)) {
+        if (row.section(QLatin1Char('|'), 1, 1) != key) {
+            continue;
+        }
+        if (group.isEmpty() || row.section(QLatin1Char('|'), 0, 0) == group) {
+            return row;
+        }
+    }
+    return {};
+}
+
+QJsonObject utcTimestamp(qint64 seconds) {
+    return QJsonObject{{QStringLiteral("seconds_since_epoch"), seconds},
+                       {QStringLiteral("nanoseconds"), 0},
+                       {QStringLiteral("semantics"), QStringLiteral("utc")}};
+}
+
+QJsonObject localTimestamp(qint64 seconds) {
+    return QJsonObject{{QStringLiteral("seconds_since_epoch"), seconds},
+                       {QStringLiteral("nanoseconds"), 0},
+                       {QStringLiteral("semantics"), QStringLiteral("local_wall_clock")}};
+}
+
+QJsonObject entryFixture(const QJsonObject &mtime) {
+    return QJsonObject{
+        {QStringLiteral("name"), QStringLiteral("IMG_2041.jpg")},
+        {QStringLiteral("metadata_address"), 42},
+        {QStringLiteral("parent_address"), 2},
+        {QStringLiteral("size"), 4200000},
+        {QStringLiteral("metadata_type"), 1},
+        {QStringLiteral("deleted"), false},
+        {QStringLiteral("mtime"), mtime},
+    };
+}
+
+ImageFacts imageFixture() {
+    ImageFacts facts;
+    facts.name = QStringLiteral("ws01-cdrive.raw");
+    facts.format = QStringLiteral("raw");
+    facts.length = 512000000000ULL;
+    facts.path = QStringLiteral("/evidence/ws01-cdrive.raw");
+    facts.verification = QStringLiteral("verified");
+    facts.verifiedAt = QDateTime::fromSecsSinceEpoch(1700000000, QTimeZone::UTC);
+    facts.digests = {{QStringLiteral("md5"), QStringLiteral("d41d8cd98f00b204e9800998ecf8427e")},
+                     {QStringLiteral("sha256"),
+                      QStringLiteral("9f2c1d3e4b5a60718293a4b5c6d7e8f90112233445566778899aabbccddeeff0")}};
+    return facts;
+}
+
+} // namespace
+
+void ModelTests::propertiesGroupAFileSelection() {
+    PropertiesModel model;
+    PropertiesModel::Selection selection;
+    selection.kind = PropertiesModel::Selection::Kind::File;
+    selection.payload = entryFixture(utcTimestamp(1741684462));
+    selection.trail = QStringLiteral("ws01-cdrive.raw / Partition 1 (NTFS) / Users / examiner");
+    selection.filesystemKind = QStringLiteral("ntfs");
+    selection.imageFacts = imageFixture();
+    model.show(selection);
+
+    QStringList groups;
+    for (const QString &row : propertyRows(model)) {
+        const QString group = row.section(QLatin1Char('|'), 0, 0);
+        if (groups.isEmpty() || groups.last() != group) {
+            groups.append(group);
+        }
+    }
+    QCOMPARE(groups, QStringList({QStringLiteral("SELECTION"), QStringLiteral("TIMESTAMPS"),
+                                  QStringLiteral("EVIDENCE"), QStringLiteral("SOURCE")}));
+
+    QCOMPARE(propertyRow(model, QStringLiteral("Name")).section(QLatin1Char('|'), 2, 2),
+             QStringLiteral("IMG_2041.jpg"));
+    QCOMPARE(propertyRow(model, QStringLiteral("Path")).section(QLatin1Char('|'), 2, 2),
+             QStringLiteral("ws01-cdrive.raw / Partition 1 (NTFS) / Users / examiner/IMG_2041.jpg"));
+    QCOMPARE(propertyRow(model, QStringLiteral("Status")).section(QLatin1Char('|'), 2, 2),
+             QStringLiteral("Allocated"));
+    QCOMPARE(propertyRow(model, QStringLiteral("Size"), QStringLiteral("SELECTION"))
+                 .section(QLatin1Char('|'), 2, 2),
+             QStringLiteral("4.2 MB"));
+}
+
+void ModelTests::propertiesCarryTimestampProvenance() {
+    // NTFS reports UTC, so the panel names the attribute and the zone.
+    PropertiesModel model;
+    PropertiesModel::Selection selection;
+    selection.kind = PropertiesModel::Selection::Kind::File;
+    selection.payload = entryFixture(utcTimestamp(1741684462));
+    selection.filesystemKind = QStringLiteral("ntfs");
+    model.show(selection);
+    const QString modified = propertyRow(model, QStringLiteral("Modified"));
+    QVERIFY(modified.contains(QStringLiteral("2025-03-11 09:14:22 UTC")));
+    QVERIFY(modified.contains(QStringLiteral("NTFS $STANDARD_INFORMATION (UTC)")));
+
+    // FAT stores local wall-clock time, and the panel says so instead of
+    // presenting it as UTC (ADR-007).
+    selection.filesystemKind = QStringLiteral("fat32");
+    selection.payload = entryFixture(localTimestamp(1741684462));
+    model.show(selection);
+    const QString assumed = propertyRow(model, QStringLiteral("Modified"));
+    QVERIFY(assumed.contains(QStringLiteral("2025-03-11 09:14:22 (local)")));
+    QVERIFY(assumed.contains(QStringLiteral("FAT32 local time (assumed)")));
+
+    // A value the calendar cannot hold stays explicit, with its filesystem.
+    selection.filesystemKind = QStringLiteral("ext4");
+    selection.payload = entryFixture(utcTimestamp(std::numeric_limits<qint64>::max()));
+    model.show(selection);
+    const QString outOfRange = propertyRow(model, QStringLiteral("Modified"));
+    QVERIFY(outOfRange.contains(QStringLiteral("Out of range")));
+    QVERIFY(outOfRange.contains(QStringLiteral("Out of range (ext4 nanoseconds)")));
+
+    // Every timestamp row carries a provenance, including the missing ones.
+    selection.payload = entryFixture(utcTimestamp(1741684462));
+    model.show(selection);
+    for (const QString &key : {QStringLiteral("Created"), QStringLiteral("Modified"),
+                               QStringLiteral("Accessed"), QStringLiteral("Entry modified")}) {
+        const QString row = propertyRow(model, key);
+        QVERIFY2(!row.section(QLatin1Char('|'), 3, 3).isEmpty(), qPrintable(key));
+    }
+}
+
+void ModelTests::propertiesShowHashesAsMonoBlocks() {
+    PropertiesModel model;
+    PropertiesModel::Selection selection;
+    selection.kind = PropertiesModel::Selection::Kind::File;
+    selection.payload = entryFixture(utcTimestamp(1741684462));
+    selection.filesystemKind = QStringLiteral("ntfs");
+    selection.imageFacts = imageFixture();
+    model.show(selection);
+
+    const QString sha256 = propertyRow(model, QStringLiteral("SHA-256"));
+    QCOMPARE(sha256.section(QLatin1Char('|'), 0, 0), QStringLiteral("EVIDENCE"));
+    QCOMPARE(sha256.section(QLatin1Char('|'), 2, 2), imageFixture().digests.value(QStringLiteral("sha256")));
+    QVERIFY(sha256.endsWith(QStringLiteral("|mono|block")));
+
+    const QString md5 = propertyRow(model, QStringLiteral("MD5"));
+    QVERIFY(md5.endsWith(QStringLiteral("|mono|")));
+
+    QCOMPARE(propertyRow(model, QStringLiteral("State")).section(QLatin1Char('|'), 2, 2),
+             QStringLiteral("Verified"));
+    QVERIFY(propertyRow(model, QStringLiteral("Verified"))
+                .contains(QStringLiteral("2023-11-14 22:13:20 UTC")));
+    QCOMPARE(propertyRow(model, QStringLiteral("Format")).section(QLatin1Char('|'), 2, 2),
+             QStringLiteral("RAW"));
+    QCOMPARE(propertyRow(model, QStringLiteral("Size"), QStringLiteral("EVIDENCE"))
+                 .section(QLatin1Char('|'), 2, 2),
+             QStringLiteral("512 GB"));
+    QCOMPARE(propertyRow(model, QStringLiteral("Access")).section(QLatin1Char('|'), 2, 2),
+             QStringLiteral("Read-only"));
+    QVERIFY(propertyRow(model, QStringLiteral("Path")).endsWith(QStringLiteral("|mono|")));
+}
+
+void ModelTests::propertiesEmptyWhenNothingSelected() {
+    PropertiesModel model;
+    QCOMPARE(model.rowCount(), 0);
+    model.show({});
+    QCOMPARE(model.rowCount(), 0);
+
+    // A verification that lands with nothing selected must not invent a panel.
+    model.setImageFacts(imageFixture());
+    QCOMPARE(model.rowCount(), 0);
 }
 
 void ModelTests::taskModelUpdatesProgress() {
