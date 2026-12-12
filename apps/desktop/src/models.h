@@ -17,7 +17,6 @@ class EvidenceTreeModel : public QAbstractListModel {
 public:
     enum Role {
         NameRole = Qt::UserRole + 1,
-        KindRole,
         DepthRole,
         ExpandableRole,
         ExpandedRole,

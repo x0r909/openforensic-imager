@@ -43,16 +43,16 @@ TestCase {
 
     function imageRows() {
         return [
-            { name: "ws01-cdrive.raw", kind: "RAW", secondary: "RAW · 512 GB",
+            { name: "ws01-cdrive.raw", secondary: "RAW · 512 GB",
               verification: "Verified", verificationTone: "verified",
               depth: 0, expandable: true, expanded: true },
-            { name: "Partition 1", kind: "512 GB", secondary: "512 GB",
+            { name: "Partition 1", secondary: "512 GB",
               verification: "", verificationTone: "",
               depth: 1, expandable: false, expanded: false },
-            { name: "ws01-ddrive.E01", kind: "EWF1", secondary: "EWF1 · 200 GB",
+            { name: "ws01-ddrive.E01", secondary: "EWF1 · 200 GB",
               verification: "Partial", verificationTone: "partial",
               depth: 0, expandable: false, expanded: false },
-            { name: "ws01-edrive.raw", kind: "RAW", secondary: "RAW · 64 GB",
+            { name: "ws01-edrive.raw", secondary: "RAW · 64 GB",
               verification: "Unverified", verificationTone: "unverified",
               depth: 0, expandable: false, expanded: false }
         ];

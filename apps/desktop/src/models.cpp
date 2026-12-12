@@ -133,7 +133,6 @@ QVariant EvidenceTreeModel::data(const QModelIndex &index, int role) const {
     const Node &node = m_visible.at(index.row());
     switch (role) {
     case NameRole: return node.name;
-    case KindRole: return node.kind;
     case DepthRole: return node.depth;
     case ExpandableRole: return node.expandable;
     case ExpandedRole: return node.expanded;
@@ -148,7 +147,6 @@ QVariant EvidenceTreeModel::data(const QModelIndex &index, int role) const {
 QHash<int, QByteArray> EvidenceTreeModel::roleNames() const {
     return {
         {NameRole, "name"},
-        {KindRole, "kind"},
         {DepthRole, "depth"},
         {ExpandableRole, "expandable"},
         {ExpandedRole, "expanded"},
@@ -172,7 +170,6 @@ QVariantMap EvidenceTreeModel::nodeAt(int row) const {
     return {
         {QStringLiteral("id"), node.id},
         {QStringLiteral("name"), node.name},
-        {QStringLiteral("kind"), node.kind},
         {QStringLiteral("image"), node.image},
         {QStringLiteral("partition"), node.partition},
         {QStringLiteral("expandable"), node.expandable},

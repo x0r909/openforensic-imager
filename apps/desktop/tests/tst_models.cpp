@@ -272,12 +272,14 @@ void ModelTests::evidenceTreeShowsPartitionsAndFilesystem() {
                     {QStringLiteral("path"), QStringLiteral("/tmp/disk.raw")},
                     {QStringLiteral("offset_bytes"), 1048576}});
 
-    QStringList kinds;
+    QStringList secondaries;
     for (int row = 0; row < model.rowCount(); ++row) {
-        kinds.append(model.data(model.index(row), EvidenceTreeModel::KindRole).toString());
+        secondaries.append(
+            model.data(model.index(row), EvidenceTreeModel::SecondaryRole).toString());
     }
-    QVERIFY(kinds.contains(QStringLiteral("RAW")));
-    QVERIFY(kinds.contains(QStringLiteral("ext4")));
+    QVERIFY(secondaries.contains(QStringLiteral("RAW")));
+    QVERIFY(secondaries.contains(QStringLiteral("2.1 MB")));
+    QVERIFY(secondaries.contains(QStringLiteral("ext4")));
 }
 
 void ModelTests::fileListFormatsEntries() {
