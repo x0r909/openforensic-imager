@@ -75,7 +75,7 @@ public:
     Q_INVOKABLE void selectFile(const QVariantMap &entry);
     Q_INVOKABLE void openFile(const QVariantMap &entry);
     Q_INVOKABLE void navigateUp();
-    /// Re-lists the directory whose listing failed, keeping the trail.
+    /// Re-runs the request whose failure the file panel shows, keeping the trail.
     Q_INVOKABLE void retryListing();
     /// Moves focus to the evidence tree so the examiner can choose a partition
     /// when the file list has nothing to offer.
@@ -126,6 +126,20 @@ private:
         QString path;
         quint64 offset = 0;
         quint64 inode = 0;
+        /// The partition the job names, empty when it names none.
+        QString partitionId;
+    };
+
+    /// The panel request a failed file list re-runs; it always mirrors the
+    /// newest one, so a stale job cannot make the panel claim a failure.
+    struct RetryRequest {
+        enum class Kind { None, OpenFilesystem, ListDirectory };
+        Kind kind = Kind::None;
+        QString imageId;
+        QString partitionId;
+        QString path;
+        quint64 offset = 0;
+        quint64 inode = 0;
     };
 
     struct DirectoryLevel {
@@ -138,7 +152,8 @@ private:
     void handleJobUpdate(const QString &jobId, const QJsonObject &snapshot);
     void identifyImage(const QString &path);
     void analyzePartitions(const QString &imageId, const QString &path);
-    void openFilesystem(const QString &imageId, const QString &path, quint64 offset);
+    void openFilesystem(const QString &imageId, const QString &partitionId,
+                        const QString &path, quint64 offset);
     /// Leaves any previous filesystem and returns the file panel to its empty
     /// state before another image or partition is opened.
     void resetFilesystem();
@@ -158,6 +173,7 @@ private:
     ViewerModel m_viewer;
     QTimer m_pollTimer;
     QHash<QString, PendingJob> m_pending;
+    RetryRequest m_retry;
     QString m_selectedImageId;
     QString m_selectedImagePath;
     QString m_currentFilesystemPath;

@@ -12,8 +12,11 @@ Item {
     property bool busy: false
     /// "error" gives a failed panel the error tone the states matrix requires.
     property string tone: "default"
-    readonly property color titleColor: root.tone === "error" ? root.theme.error : root.theme.text
-    readonly property color bodyColor: root.tone === "error" ? root.theme.error : root.theme.textMuted
+    readonly property var tonePalette: root.tone === "error"
+        ? { title: root.theme.error, body: root.theme.error }
+        : { title: root.theme.text, body: root.theme.textMuted }
+    readonly property color titleColor: root.tonePalette.title
+    readonly property color bodyColor: root.tonePalette.body
     signal actionTriggered()
 
     ColumnLayout {

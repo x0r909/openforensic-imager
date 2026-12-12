@@ -178,7 +178,7 @@ void AppController::addEvidenceToCase() {
     trackJob(jobId,
              {QStringLiteral("Capture source identity"),
               QStringLiteral("source_snapshot_for_case"), m_selectedImageId,
-              m_selectedImagePath, 0, 0});
+              m_selectedImagePath, 0, 0, {}});
 }
 
 void AppController::startAcquisition(const QString &sourcePath) {
@@ -213,7 +213,7 @@ void AppController::startAcquisition(const QString &sourcePath) {
     }
     trackJob(jobId,
              {QStringLiteral("Acquire image"), QStringLiteral("acquisition"),
-              m_selectedImageId, sourcePath, 0, 0});
+              m_selectedImageId, sourcePath, 0, 0, {}});
     setStatus(QStringLiteral("Acquisition running"));
 }
 
@@ -253,7 +253,7 @@ void AppController::startVerification(const QString &imagePath) {
     }
     trackJob(jobId,
              {QStringLiteral("Verify image"), QStringLiteral("verification"), {}, imagePath,
-              0, 0});
+              0, 0, {}});
     setStatus(QStringLiteral("Verification running"));
 }
 
@@ -293,7 +293,7 @@ void AppController::identifyImage(const QString &path) {
     }
     trackJob(jobId,
              {QStringLiteral("Identify image"), QStringLiteral("image_identify"),
-              QUuid::createUuid().toString(QUuid::WithoutBraces), path, 0, 0});
+              QUuid::createUuid().toString(QUuid::WithoutBraces), path, 0, 0, {}});
     setStatus(QStringLiteral("Opening image"));
 }
 
@@ -309,11 +309,12 @@ void AppController::analyzePartitions(const QString &imageId, const QString &pat
     }
     trackJob(jobId,
              {QStringLiteral("Analyze partitions"), QStringLiteral("partition_analysis"),
-              imageId, path, 0, 0});
+              imageId, path, 0, 0, {}});
 }
 
-void AppController::openFilesystem(const QString &imageId, const QString &path,
-                                   quint64 offset) {
+void AppController::openFilesystem(const QString &imageId, const QString &partitionId,
+                                   const QString &path, quint64 offset) {
+    m_retry = {RetryRequest::Kind::OpenFilesystem, imageId, partitionId, path, offset, 0};
     QString error;
     const QString jobId = m_abi.submit(
         {{QStringLiteral("operation"), QStringLiteral("filesystem_open")},
@@ -321,12 +322,15 @@ void AppController::openFilesystem(const QString &imageId, const QString &path,
          {QStringLiteral("offset_bytes"), static_cast<qint64>(offset)}},
         &error);
     if (jobId.isEmpty()) {
+        // A request that never started must not leave the panel spinning.
+        m_files.setError(error);
         emit errorRaised(error);
+        setStatus(QStringLiteral("Unable to open the partition"));
         return;
     }
     trackJob(jobId,
              {QStringLiteral("Open filesystem"), QStringLiteral("filesystem_open"),
-              imageId, path, offset, 0});
+              imageId, path, offset, 0, partitionId});
 }
 
 void AppController::listDirectory(quint64 inode) {
@@ -334,6 +338,8 @@ void AppController::listDirectory(quint64 inode) {
         return;
     }
     m_currentDirectoryInode = inode;
+    m_retry = {RetryRequest::Kind::ListDirectory, m_selectedImageId, {},
+               m_currentFilesystemPath, m_currentFilesystemOffset, inode};
     QStringList directories{rootCrumb()};
     for (const DirectoryLevel &level : std::as_const(m_directoryStack)) {
         directories.append(level.name);
@@ -354,7 +360,8 @@ void AppController::listDirectory(quint64 inode) {
     }
     trackJob(jobId,
              {QStringLiteral("List directory"), QStringLiteral("filesystem_list"),
-              m_selectedImageId, m_currentFilesystemPath, m_currentFilesystemOffset, inode});
+              m_selectedImageId, m_currentFilesystemPath, m_currentFilesystemOffset, inode,
+              {}});
 }
 
 void AppController::resetFilesystem() {
@@ -365,15 +372,23 @@ void AppController::resetFilesystem() {
     m_partitionDescription.clear();
     m_partitionCrumb.clear();
     m_filesystemKind.clear();
+    m_retry = {};
     m_files.clear();
     emit navigationChanged();
 }
 
 void AppController::retryListing() {
-    if (m_currentFilesystemPath.isEmpty()) {
-        return;
+    switch (m_retry.kind) {
+    case RetryRequest::Kind::OpenFilesystem:
+        m_files.setLoading();
+        openFilesystem(m_retry.imageId, m_retry.partitionId, m_retry.path, m_retry.offset);
+        break;
+    case RetryRequest::Kind::ListDirectory:
+        listDirectory(m_retry.inode);
+        break;
+    case RetryRequest::Kind::None:
+        break;
     }
-    listDirectory(m_currentDirectoryInode);
 }
 
 void AppController::focusEvidence() {
@@ -404,14 +419,15 @@ void AppController::activateNode(const QVariantMap &node) {
     }
     if (node.value(QStringLiteral("partition")).toBool()) {
         resetFilesystem();
+        m_selectedImageId = node.value(QStringLiteral("parentId")).toString();
         m_partitionDescription = node.value(QStringLiteral("name")).toString();
-        // The filesystem has not been read yet, but the examiner must not see
-        // the previous partition's rows or the Add-image invitation.
+        // The filesystem has not been read yet, so the trail stops at the
+        // partition: the root crumb needs the kind the backend has not reported.
         m_files.setBreadcrumb(QFileInfo(m_selectedImagePath).fileName(),
-                              m_partitionDescription, {rootCrumb()});
+                              m_partitionDescription, {});
         m_files.setLoading();
         m_properties.setFromPartition(QJsonObject::fromVariantMap(payload));
-        openFilesystem(id, path, offset);
+        openFilesystem(m_selectedImageId, id, path, offset);
         setStatus(QStringLiteral("Opening partition"));
         return;
     }
@@ -419,9 +435,6 @@ void AppController::activateNode(const QVariantMap &node) {
         m_filesystemKind = payload.value(QStringLiteral("kind")).toString();
         m_partitionDescription =
             payload.value(QStringLiteral("partition_description")).toString();
-        if (m_partitionDescription.isEmpty()) {
-            m_partitionDescription = node.value(QStringLiteral("name")).toString();
-        }
         m_partitionCrumb = partitionLabel(m_partitionDescription, m_filesystemKind);
         m_currentFilesystemPath = path;
         m_currentFilesystemOffset = offset;
@@ -501,6 +514,11 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
             && job.offset == m_currentFilesystemOffset
             && job.inode == m_currentDirectoryInode;
     };
+    // A job the examiner already replaced must not write into the panel.
+    const auto isCurrentRequest = [this](const PendingJob &job) {
+        return job.path == m_retry.path && job.offset == m_retry.offset
+            && job.inode == m_retry.inode && job.partitionId == m_retry.partitionId;
+    };
     const QString status = snapshot.value(QStringLiteral("status")).toString();
     const bool terminal = status == QStringLiteral("succeeded")
         || status == QStringLiteral("partial")
@@ -516,11 +534,12 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
             m_evidence.setVerification(m_evidence.imageIdForPath(pending.path),
                                        QStringLiteral("unverified"));
         }
-        // A failed listing keeps the examiner where they are and offers Retry;
-        // a stale job for a directory they already left does not overwrite the
-        // current listing.
-        if (pending.operation == QStringLiteral("filesystem_list")
-            && isCurrentListing(pending)) {
+        // A failed open or listing keeps the examiner where they are and offers
+        // Retry; a stale job for a request they already replaced does not
+        // overwrite the current panel.
+        const bool panelRequest = pending.operation == QStringLiteral("filesystem_list")
+            || pending.operation == QStringLiteral("filesystem_open");
+        if (panelRequest && isCurrentRequest(pending)) {
             m_files.setError(snapshot.value(QStringLiteral("message")).toString());
         }
         emit errorRaised(snapshot.value(QStringLiteral("message")).toString());
@@ -565,11 +584,14 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
         m_evidence.setPartitions(pending.imageId,
                                  result.value(QStringLiteral("partitions")).toArray());
     } else if (pending.operation == QStringLiteral("filesystem_open")) {
+        if (!isCurrentRequest(pending)) {
+            return;
+        }
         QJsonObject filesystem = result;
         filesystem.insert(QStringLiteral("path"), pending.path);
         filesystem.insert(QStringLiteral("offset_bytes"),
                           static_cast<qint64>(pending.offset));
-        m_evidence.setFilesystem(pending.imageId, filesystem);
+        m_evidence.setFilesystem(pending.imageId, pending.partitionId, filesystem);
         m_currentFilesystemPath = pending.path;
         m_currentFilesystemOffset = pending.offset;
         m_currentDirectoryInode =
@@ -672,7 +694,7 @@ void AppController::loadPreview(const QVariantMap &entry, const QString &tab) {
     if (!hexJob.isEmpty()) {
         trackJob(hexJob, {QStringLiteral("Hex preview"), QStringLiteral("hex_preview"),
                           m_selectedImageId, m_currentFilesystemPath,
-                          m_currentFilesystemOffset, metadataAddress});
+                          m_currentFilesystemOffset, metadataAddress, {}});
     }
     const QString textJob = m_abi.submit(
         {{QStringLiteral("operation"), QStringLiteral("text_preview")},
@@ -686,7 +708,7 @@ void AppController::loadPreview(const QVariantMap &entry, const QString &tab) {
     if (!textJob.isEmpty()) {
         trackJob(textJob, {QStringLiteral("Text preview"), QStringLiteral("text_preview"),
                            m_selectedImageId, m_currentFilesystemPath,
-                           m_currentFilesystemOffset, metadataAddress});
+                           m_currentFilesystemOffset, metadataAddress, {}});
     }
     const QString signatureJob = m_abi.submit(
         {{QStringLiteral("operation"), QStringLiteral("file_signature")},
@@ -699,7 +721,7 @@ void AppController::loadPreview(const QVariantMap &entry, const QString &tab) {
         trackJob(signatureJob, {QStringLiteral("Identify file signature"),
                                 QStringLiteral("file_signature"), m_selectedImageId,
                                 m_currentFilesystemPath, m_currentFilesystemOffset,
-                                metadataAddress});
+                                metadataAddress, {}});
     }
     m_viewer.setMetadata(QStringLiteral("Metadata address: %1\nPath: %2")
                              .arg(metadataAddress)

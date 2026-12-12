@@ -11,10 +11,6 @@
 /// every digest matched, some matched and none failed, otherwise none.
 QString verificationStateFromOutcomes(const QJsonObject &outcomes);
 
-/// One file row's status. Deletion is the destructive state and outranks
-/// metadata the parser could not type.
-enum class FileStatus { Allocated, Deleted, UnknownMetadata };
-
 class EvidenceTreeModel : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(int evidenceCount READ evidenceCount NOTIFY countChanged)
@@ -44,7 +40,10 @@ public:
 
     void setImages(const QJsonArray &images);
     void setPartitions(const QString &imageId, const QJsonArray &partitions);
-    void setFilesystem(const QString &imageId, const QJsonObject &filesystem);
+    /// Adds or replaces the Filesystem row under `imageId`, carrying the name of
+    /// the partition `partitionId` it was opened from.
+    void setFilesystem(const QString &imageId, const QString &partitionId,
+                       const QJsonObject &filesystem);
     /// Returns the id of the open image whose source resolves to `path`, or empty.
     QString imageIdForPath(const QString &path) const;
     /// Updates one image's badge in place, without a model reset, so the open row
@@ -83,6 +82,10 @@ class FileListModel : public QAbstractListModel {
     Q_OBJECT
     /// The image / partition / directory trail, joined for display.
     Q_PROPERTY(QString breadcrumb READ breadcrumb NOTIFY breadcrumbChanged)
+    /// A row's one status. Deletion is the destructive state and outranks
+    /// metadata the parser could not type.
+    enum class Status { Allocated, Deleted, UnknownMetadata };
+
     /// The backend message a failed listing shows; empty in every other state.
     Q_PROPERTY(QString failureMessage READ failureMessage NOTIFY failureMessageChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY stateChanged)
@@ -107,6 +110,11 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
+    /// Classifies one raw entry, for the row and for the properties panel.
+    static Status classify(const QJsonObject &entry);
+    /// The words a row shows for its one status.
+    static QString statusText(Status status);
+
     /// The image / partition / directory trail currently shown.
     QString breadcrumb() const;
     /// The backend message for the failed state; empty otherwise.
@@ -120,8 +128,7 @@ public:
     Q_INVOKABLE QVariantMap entryAt(int row) const;
     /// Returns to the no-filesystem state and drops the trail.
     void clear();
-    /// Sets the image / partition / directory trail. The model contributes the
-    /// root crumb, and blank parts are dropped.
+    /// Sets the image / partition / directory trail; blank parts are dropped.
     void setBreadcrumb(const QString &image, const QString &partition,
                        const QStringList &directories);
     /// Clears the rows and shows the loading state until setEntries/setError.
@@ -144,11 +151,13 @@ private:
         QString sizeText;
         QString typeText;
         QString metadataText;
-        FileStatus status = FileStatus::Allocated;
+        Status status = Status::Allocated;
         bool directory = false;
     };
 
     void setState(State state);
+    /// Drops the failed message, notifying only when it held one.
+    void clearFailure();
 
     QList<Entry> m_entries;
     QString m_breadcrumb;

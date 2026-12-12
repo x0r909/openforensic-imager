@@ -46,6 +46,7 @@ private slots:
     void fileListClassifiesStatus();
     void fileListReportsListingStates();
     void fileListBreadcrumbFollowsTheSelectedFilesystem();
+    void fileListNamesTheOpenedPartition();
     void propertiesExposeTimestampProvenance();
     void taskModelUpdatesProgress();
     void taskModelReportsRunningJobText();
@@ -270,10 +271,10 @@ void ModelTests::evidenceTreeShowsPartitionsAndFilesystem() {
                      {QStringLiteral("length_bytes"), 2097152},
                      {QStringLiteral("allocated"), true}}});
     model.setFilesystem(
-        QStringLiteral("image-1"),
+        QStringLiteral("image-1"), QStringLiteral("image-1:partition:1"),
         QJsonObject{{QStringLiteral("kind"), QStringLiteral("ext4")},
                     {QStringLiteral("root_inode"), 2},
-                    {QStringLiteral("path"), QStringLiteral("/tmp/disk.raw")},
+                    {QStringLiteral("path"), QStringLiteral("disk.raw")},
                     {QStringLiteral("offset_bytes"), 1048576}});
 
     QStringList secondaries;
@@ -451,19 +452,42 @@ void ModelTests::fileListReportsListingStates() {
 }
 
 void ModelTests::fileListBreadcrumbFollowsTheSelectedFilesystem() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = writeRawImage(directory, QByteArray(512, 'A'));
+    QVERIFY(!path.isEmpty());
+
     AppController controller;
-    controller.activateNode(
-        QVariantMap{{QStringLiteral("id"), QStringLiteral("image-1")},
-                    {QStringLiteral("name"), QStringLiteral("Filesystem")},
-                    {QStringLiteral("path"), QStringLiteral("/tmp/disk.raw")},
-                    {QStringLiteral("offset"), Q_INT64_C(1048576)},
-                    {QStringLiteral("payload"),
-                     QVariantMap{{QStringLiteral("kind"), QStringLiteral("ntfs")},
-                                 {QStringLiteral("root_inode"), 5},
-                                 {QStringLiteral("path"), QStringLiteral("/tmp/disk.raw")},
-                                 {QStringLiteral("offset_bytes"), Q_INT64_C(1048576)},
-                                 {QStringLiteral("partition_description"),
-                                  QStringLiteral("Partition 1")}}}});
+    EvidenceTreeModel *evidence = controller.evidenceModel();
+    evidence->setImages({QJsonObject{{QStringLiteral("id"), QStringLiteral("image-1")},
+                                     {QStringLiteral("name"), QStringLiteral("disk.raw")},
+                                     {QStringLiteral("format"), QStringLiteral("raw")},
+                                     {QStringLiteral("path"), path},
+                                     {QStringLiteral("length"), Q_INT64_C(512)}}});
+    evidence->setPartitions(
+        QStringLiteral("image-1"),
+        {QJsonObject{{QStringLiteral("address"), 1},
+                     {QStringLiteral("description"), QStringLiteral("Partition 1")},
+                     {QStringLiteral("offset_bytes"), Q_INT64_C(1048576)},
+                     {QStringLiteral("length_bytes"), Q_INT64_C(512)},
+                     {QStringLiteral("allocated"), true}}});
+    evidence->setFilesystem(
+        QStringLiteral("image-1"), QStringLiteral("image-1:partition:1"),
+        QJsonObject{{QStringLiteral("kind"), QStringLiteral("ntfs")},
+                    {QStringLiteral("root_inode"), 5},
+                    {QStringLiteral("path"), path},
+                    {QStringLiteral("offset_bytes"), Q_INT64_C(1048576)}});
+
+    QVariantMap filesystem;
+    for (int row = 0; row < evidence->rowCount(); ++row) {
+        const QVariantMap node = evidence->nodeAt(row);
+        if (node.value(QStringLiteral("name")).toString()
+            == QStringLiteral("Filesystem")) {
+            filesystem = node;
+        }
+    }
+    QVERIFY(!filesystem.isEmpty());
+    controller.activateNode(filesystem);
 
     // The generic Filesystem row still names the partition it came from, and
     // NTFS roots read $Root.
@@ -482,6 +506,53 @@ void ModelTests::fileListBreadcrumbFollowsTheSelectedFilesystem() {
     QCOMPARE(controller.fileModel()->breadcrumb(),
              QStringLiteral("disk.raw / Partition 1 (NTFS) / $Root"));
     QVERIFY(!controller.canNavigateUp());
+}
+
+void ModelTests::fileListNamesTheOpenedPartition() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = writeRawImage(directory, QByteArray(512, 'A'));
+    QVERIFY(!path.isEmpty());
+
+    AppController controller;
+    EvidenceTreeModel *evidence = controller.evidenceModel();
+    evidence->setImages({QJsonObject{{QStringLiteral("id"), QStringLiteral("image-1")},
+                                     {QStringLiteral("name"), QStringLiteral("disk.raw")},
+                                     {QStringLiteral("format"), QStringLiteral("raw")},
+                                     {QStringLiteral("path"), path},
+                                     {QStringLiteral("length"), Q_INT64_C(512)}}});
+    // Zeros at the partition offset: the backend cannot read a filesystem here.
+    evidence->setPartitions(
+        QStringLiteral("image-1"),
+        {QJsonObject{{QStringLiteral("address"), 1},
+                     {QStringLiteral("description"), QStringLiteral("Partition 1")},
+                     {QStringLiteral("offset_bytes"), 0},
+                     {QStringLiteral("length_bytes"), Q_INT64_C(512)},
+                     {QStringLiteral("allocated"), true}}});
+
+    QVariantMap partition;
+    for (int row = 0; row < evidence->rowCount(); ++row) {
+        const QVariantMap node = evidence->nodeAt(row);
+        if (node.value(QStringLiteral("partition")).toBool()) {
+            partition = node;
+        }
+    }
+    QVERIFY(!partition.isEmpty());
+
+    controller.activateNode(partition);
+
+    // The trail names the partition as soon as it opens; the root crumb waits
+    // for the kind the backend reports.
+    QCOMPARE(controller.fileModel()->breadcrumb(),
+             QStringLiteral("disk.raw / Partition 1"));
+    QVERIFY(controller.fileModel()->loading());
+
+    // A filesystem that cannot be read ends in the failed state with Retry,
+    // never a spinner with no next action.
+    QTRY_VERIFY_WITH_TIMEOUT(controller.fileModel()->failed(), 20000);
+    QVERIFY(!controller.fileModel()->loading());
+    QCOMPARE(controller.fileModel()->breadcrumb(),
+             QStringLiteral("disk.raw / Partition 1"));
 }
 
 void ModelTests::propertiesExposeTimestampProvenance() {

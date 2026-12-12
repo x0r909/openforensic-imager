@@ -14,40 +14,42 @@ Rectangle {
         : root.fileModel.failed ? "failed"
         : root.fileModel.empty ? "empty"
         : "none"
-    readonly property var columnProportions: [0.40, 0.10, 0.14, 0.22, 0.14]
+    // Column proportions from the UI spec, stated once for the header and rows.
+    readonly property real nameColumnWeight: 0.40
+    readonly property real sizeColumnWeight: 0.10
+    readonly property real typeColumnWeight: 0.14
+    readonly property real metadataColumnWeight: 0.22
+    readonly property real statusColumnWeight: 0.14
     // One state copy table, so a new state cannot leave the title, body, and
-    // action disagreeing.
+    // action disagreeing. `command` is what the action runs; `action` is only
+    // the words on the button.
     readonly property var stateCopy: (function() {
         const canGoUp = root.controller.canNavigateUp;
         switch (root.listState) {
         case "loading":
-            return {
-                title: "Loading entries…",
-                body: canGoUp
-                    ? "Reading entries. Use Up to return to the parent directory."
-                    : "Reading entries. The listing appears when the directory finishes.",
-                action: canGoUp ? "Up" : ""
-            };
+            return canGoUp
+                ? { title: "Loading entries…",
+                    body: "Reading entries. Use Up to return to the parent directory.",
+                    action: "Up", command: "up" }
+                : { title: "Loading entries…",
+                    body: "Reading entries. Choose another partition in Evidence to browse elsewhere.",
+                    action: "Choose partition", command: "choose-partition" };
         case "failed":
-            return {
-                title: "Directory could not be read",
-                body: root.fileModel.failureMessage,
-                action: "Retry"
-            };
+            return { title: "Directory could not be read",
+                     body: root.fileModel.failureMessage,
+                     action: "Retry", command: "retry" };
         case "empty":
-            return {
-                title: "No entries",
-                body: canGoUp
-                    ? "This directory contains no entries. Use Up to return to the parent directory."
-                    : "This directory contains no entries. Choose another partition in Evidence.",
-                action: canGoUp ? "Up" : "Choose partition"
-            };
+            return canGoUp
+                ? { title: "No entries",
+                    body: "This directory contains no entries. Use Up to return to the parent directory.",
+                    action: "Up", command: "up" }
+                : { title: "No entries",
+                    body: "This directory contains no entries. Choose another partition in Evidence.",
+                    action: "Choose partition", command: "choose-partition" };
         default:
-            return {
-                title: "No filesystem selected",
-                body: "Add an image, then choose a partition to browse.",
-                action: "Add disk image"
-            };
+            return { title: "No filesystem selected",
+                     body: "Add an image, then choose a partition to browse.",
+                     action: "Add disk image", command: "add-image" };
         }
     })()
     color: root.theme.background
@@ -118,11 +120,11 @@ Rectangle {
             Layout.leftMargin: root.theme.space3
             Layout.rightMargin: root.theme.space3
             visible: root.fileModel.rowCount() > 0
-            Text { objectName: "nameColumn"; width: header.width * root.columnProportions[0]; text: "Name"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
-            Text { objectName: "sizeColumn"; width: header.width * root.columnProportions[1]; text: "Size"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
-            Text { objectName: "typeColumn"; width: header.width * root.columnProportions[2]; text: "Type"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
-            Text { objectName: "metadataColumn"; width: header.width * root.columnProportions[3]; text: "Metadata"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
-            Text { objectName: "statusColumn"; width: header.width * root.columnProportions[4]; text: "Status"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
+            Text { objectName: "nameColumn"; width: header.width * root.nameColumnWeight; text: "Name"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
+            Text { objectName: "sizeColumn"; width: header.width * root.sizeColumnWeight; text: "Size"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
+            Text { objectName: "typeColumn"; width: header.width * root.typeColumnWeight; text: "Type"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
+            Text { objectName: "metadataColumn"; width: header.width * root.metadataColumnWeight; text: "Metadata"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
+            Text { objectName: "statusColumn"; width: header.width * root.statusColumnWeight; text: "Status"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
         }
 
         Rectangle {
@@ -188,7 +190,7 @@ Rectangle {
                 contentItem: Row {
                     width: parent.width
                     Text {
-                        width: parent.width * root.columnProportions[0]
+                        width: parent.width * root.nameColumnWeight
                         text: row.name
                         textFormat: Text.PlainText
                         color: root.theme.text
@@ -199,7 +201,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Text {
-                        width: parent.width * root.columnProportions[1]
+                        width: parent.width * root.sizeColumnWeight
                         text: row.sizeText
                         textFormat: Text.PlainText
                         color: root.theme.textMuted
@@ -209,7 +211,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Text {
-                        width: parent.width * root.columnProportions[2]
+                        width: parent.width * root.typeColumnWeight
                         text: row.typeText
                         textFormat: Text.PlainText
                         color: root.theme.textMuted
@@ -219,7 +221,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Text {
-                        width: parent.width * root.columnProportions[3]
+                        width: parent.width * root.metadataColumnWeight
                         text: row.metadataText
                         textFormat: Text.PlainText
                         color: root.theme.textMuted
@@ -229,7 +231,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Item {
-                        width: parent.width * root.columnProportions[4]
+                        width: parent.width * root.statusColumnWeight
                         height: parent.height
                         anchors.verticalCenter: parent.verticalCenter
 
@@ -292,11 +294,12 @@ Rectangle {
             body: root.stateCopy.body
             actionText: root.stateCopy.action
             onActionTriggered: {
-                if (root.stateCopy.action === "Retry") {
+                const command = root.stateCopy.command;
+                if (command === "retry") {
                     root.controller.retryListing();
-                } else if (root.stateCopy.action === "Up") {
+                } else if (command === "up") {
                     root.controller.navigateUp();
-                } else if (root.stateCopy.action === "Choose partition") {
+                } else if (command === "choose-partition") {
                     root.controller.focusEvidence();
                 } else {
                     root.controller.addImage();

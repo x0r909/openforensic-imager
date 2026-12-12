@@ -345,7 +345,8 @@ source read.` / `Next: note the unreadable ranges in the acquisition report.`
 
 **13 States - panels and rows.** `Empty panel` (`No entries`, `Choose a
 partition to list its entries.`, `Load entries`); `Loading panel`
-(`Loading entries…` plus a static 4px indeterminate bar); `Error banner` within
+(`Loading entries…` plus a static 4px indeterminate bar, with `Up`, or
+`Choose partition` when the root cannot go up); `Error banner` within
 a panel (`Directory could not be read.` with `Retry`, error tone); `File status
 and time provenance` — rows `pagefile.sys Allocated`, `shredded-notes.txt
 Deleted`, `IMG_2042.jpg Unknown metadata`, `0x1F40–0x2A00 Unreadable range`,
@@ -393,7 +394,7 @@ steps.`
 | Acquisition | Partial | `2 ranges were zero-filled; the image is not a complete source read.` | accent | note ranges in report |
 | Acquisition | Cancelled | `Stopped by examiner at 38%`; staged data kept | muted | resume or discard |
 | Panel | Empty | `No entries` + next action | muted | contextual action |
-| Panel | Loading | `Loading entries…` + indeterminate bar | muted | — |
+| Panel | Loading | `Loading entries…` + indeterminate bar | muted | `Up`; `Choose partition` at the root |
 | Panel | Failed | `Directory could not be read.` | error | `Retry` |
 | File | Allocated | `Allocated` | text | — |
 | File | Deleted | `Deleted` badge | error | — |

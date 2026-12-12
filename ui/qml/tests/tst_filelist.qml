@@ -225,6 +225,18 @@ TestCase {
         wait(0);
         compare(harness.controller.upRequests, 1);
 
+        // Loading at the filesystem root: no parent to go up to, so the next
+        // action moves focus to Evidence instead of leaving no action at all.
+        harness.controller.canNavigateUp = false;
+        wait(0);
+        compare(state.title, "Loading entries…");
+        compare(state.actionText, "Choose partition");
+        verify(state.body.indexOf("partition") >= 0);
+        mouseClick(findChild(state, "emptyAction"), 10, 10);
+        wait(0);
+        compare(harness.controller.focusRequests, 1);
+        harness.controller.canNavigateUp = true;
+
         // Empty directory: Up returns to the parent.
         harness.fileModel.loading = false;
         harness.fileModel.empty = true;
@@ -244,7 +256,7 @@ TestCase {
         verify(state.body.indexOf("Choose another partition") >= 0);
         mouseClick(findChild(state, "emptyAction"), 10, 10);
         wait(0);
-        compare(harness.controller.focusRequests, 1);
+        compare(harness.controller.focusRequests, 2);
 
         // Nothing selected: the next action adds an image.
         harness.fileModel.empty = false;
