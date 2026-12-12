@@ -81,6 +81,7 @@ Rectangle {
 
         ListView {
             id: list
+            objectName: "fileList"
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.margins: root.theme.space3
@@ -112,11 +113,13 @@ Rectangle {
                 readonly property bool current: ListView.isCurrentItem
 
                 background: Rectangle {
+                    objectName: "rowBackground"
                     color: row.current ? root.theme.selection
                          : row.hovered ? root.theme.raised
                          : "transparent"
 
                     Rectangle {
+                        objectName: "selectionRule"
                         visible: row.current
                         anchors.left: parent.left
                         anchors.top: parent.top
