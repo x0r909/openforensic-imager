@@ -10,6 +10,11 @@ Rectangle {
     property var theme
     property var controller
     property var fileModel
+    // One state id keeps the title, body, and action from drifting apart.
+    readonly property string listState: root.fileModel.loading ? "loading"
+        : root.fileModel.failed ? "failed"
+        : root.fileModel.empty ? "empty"
+        : "none"
     color: root.theme.background
 
     ColumnLayout {
@@ -246,30 +251,34 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             theme: root.theme
-            busy: root.fileModel.loading
-            title: root.fileModel.loading ? "Loading directory"
-                 : root.fileModel.failed ? "Directory could not be read"
-                 : root.fileModel.empty ? "No entries"
+            busy: root.listState === "loading"
+            title: root.listState === "loading" ? "Loading entries…"
+                 : root.listState === "failed" ? "Directory could not be read"
+                 : root.listState === "empty" ? "No entries"
                  : "No filesystem selected"
-            body: root.fileModel.loading
-                      ? "Reading entries. Up is available when the listing finishes."
-                  : root.fileModel.failed
-                      ? root.fileModel.emptyMessage
-                  : root.fileModel.empty
+            body: root.listState === "loading"
+                      ? "Reading entries. The next action appears when the listing finishes."
+                  : root.listState === "failed"
+                      ? root.fileModel.failureMessage
+                  : root.listState === "empty"
                       ? root.controller.canNavigateUp
                           ? "This directory contains no entries. Use Up to return to the parent directory."
                           : "This directory contains no entries. Choose another partition in Evidence."
                   : "Add an image, then choose a partition to browse."
-            actionText: root.fileModel.loading ? ""
-                      : root.fileModel.failed ? "Retry"
-                      : root.fileModel.empty
+            actionText: root.listState === "loading"
+                          ? (root.controller.canNavigateUp ? "Up" : "")
+                      : root.listState === "failed" ? "Retry"
+                      : root.listState === "empty"
                           ? (root.controller.canNavigateUp ? "Up" : "")
                       : "Add disk image"
             onActionTriggered: {
-                if (root.fileModel.failed) {
+                if (root.listState === "failed") {
                     root.controller.retryListing();
-                } else if (root.fileModel.empty) {
-                    root.controller.navigateUp();
+                } else if (root.listState === "empty"
+                           || root.listState === "loading") {
+                    if (root.controller.canNavigateUp) {
+                        root.controller.navigateUp();
+                    }
                 } else {
                     root.controller.addImage();
                 }

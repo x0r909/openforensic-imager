@@ -25,7 +25,7 @@ TestCase {
 
     component MockFileModel: ListModel {
         property string breadcrumb: ""
-        property string emptyMessage: ""
+        property string failureMessage: ""
         property bool loading: false
         property bool failed: false
         property bool empty: false
@@ -78,7 +78,7 @@ TestCase {
         fileModel.loading = false;
         fileModel.failed = false;
         fileModel.empty = rows.length === 0;
-        fileModel.emptyMessage = "";
+        fileModel.failureMessage = "";
         for (let index = 0; index < rows.length; ++index) {
             fileModel.append(rows[index]);
         }
@@ -195,7 +195,7 @@ TestCase {
         let harness = makeList([]);
         harness.fileModel.failed = true;
         harness.fileModel.empty = false;
-        harness.fileModel.emptyMessage = "Permission denied.";
+        harness.fileModel.failureMessage = "Permission denied.";
         wait(0);
         let state = findChild(harness, "fileListEmptyState");
         verify(state !== null, "missing empty state");
@@ -212,10 +212,13 @@ TestCase {
         harness.fileModel.loading = true;
         harness.controller.canNavigateUp = true;
         wait(0);
-        compare(state.title, "Loading directory");
-        verify(state.body.indexOf("Up is available") >= 0);
+        compare(state.title, "Loading entries…");
+        verify(state.body.indexOf("next action") >= 0);
         compare(state.busy, true);
-        compare(state.actionText, "");
+        compare(state.actionText, "Up");
+        mouseClick(findChild(state, "emptyAction"), 10, 10);
+        wait(0);
+        compare(harness.controller.upRequests, 1);
 
         // Empty directory: Up returns to the parent.
         harness.fileModel.loading = false;
@@ -227,11 +230,16 @@ TestCase {
         compare(state.actionText, "Up");
         mouseClick(findChild(state, "emptyAction"), 10, 10);
         wait(0);
-        compare(harness.controller.upRequests, 1);
+        compare(harness.controller.upRequests, 2);
+
+        // An empty root cannot go up; the copy names the next action instead.
+        harness.controller.canNavigateUp = false;
+        wait(0);
+        compare(state.actionText, "");
+        verify(state.body.indexOf("Choose another partition") >= 0);
 
         // Nothing selected: the next action adds an image.
         harness.fileModel.empty = false;
-        harness.controller.canNavigateUp = false;
         wait(0);
         compare(state.title, "No filesystem selected");
         compare(state.actionText, "Add disk image");

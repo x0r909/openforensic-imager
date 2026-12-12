@@ -94,29 +94,17 @@ QString fileStatusText(FileStatus status) {
     return QStringLiteral("Allocated");
 }
 
-/// Joins the trail with " / ". A "/" segment marks the filesystem root, so it
-/// keeps its slash and supplies the separator for the names after it.
+/// Joins the trail with " / ", dropping blanks so a missing partition or image
+/// never leaves a doubled separator.
 QString composeBreadcrumb(const QStringList &segments) {
-    QString breadcrumb;
+    QStringList parts;
     for (const QString &raw : segments) {
         const QString segment = raw.trimmed();
-        if (segment.isEmpty()) {
-            continue;
-        }
-        if (segment == QStringLiteral("/")) {
-            breadcrumb += breadcrumb.isEmpty() ? QStringLiteral("/")
-                                               : QStringLiteral(" /");
-            continue;
-        }
-        if (breadcrumb.endsWith(QLatin1Char('/'))) {
-            breadcrumb += QLatin1Char(' ') + segment;
-        } else if (!breadcrumb.isEmpty()) {
-            breadcrumb += QStringLiteral(" / ") + segment;
-        } else {
-            breadcrumb = segment;
+        if (!segment.isEmpty()) {
+            parts.append(segment);
         }
     }
-    return breadcrumb;
+    return parts.join(QStringLiteral(" / "));
 }
 
 QString timestampValue(const QJsonValue &value) {
@@ -437,7 +425,7 @@ QHash<int, QByteArray> FileListModel::roleNames() const {
 }
 
 QString FileListModel::breadcrumb() const { return m_breadcrumb; }
-QString FileListModel::emptyMessage() const { return m_emptyMessage; }
+QString FileListModel::failureMessage() const { return m_failureMessage; }
 bool FileListModel::loading() const { return m_state == State::Loading; }
 bool FileListModel::failed() const { return m_state == State::Failed; }
 bool FileListModel::empty() const { return m_state == State::Empty; }
@@ -457,20 +445,35 @@ void FileListModel::setState(State state) {
     emit stateChanged();
 }
 
-void FileListModel::setBreadcrumb(const QStringList &segments) {
+void FileListModel::clear() {
+    beginResetModel();
+    m_entries.clear();
+    endResetModel();
+    m_failureMessage.clear();
+    if (!m_breadcrumb.isEmpty()) {
+        m_breadcrumb.clear();
+        emit breadcrumbChanged();
+    }
+    setState(State::NoFilesystem);
+}
+
+void FileListModel::setBreadcrumb(const QString &image, const QString &partition,
+                                  const QStringList &directories) {
+    QStringList segments{image, partition, QStringLiteral("Root")};
+    segments.append(directories);
     const QString breadcrumb = composeBreadcrumb(segments);
     if (m_breadcrumb == breadcrumb) {
         return;
     }
     m_breadcrumb = breadcrumb;
-    emit locationChanged();
+    emit breadcrumbChanged();
 }
 
 void FileListModel::setLoading() {
     beginResetModel();
     m_entries.clear();
     endResetModel();
-    m_emptyMessage.clear();
+    m_failureMessage.clear();
     setState(State::Loading);
 }
 
@@ -497,7 +500,7 @@ void FileListModel::setEntries(const QJsonArray &entries) {
         m_entries.append(entry);
     }
     endResetModel();
-    m_emptyMessage.clear();
+    m_failureMessage.clear();
     setState(entries.isEmpty() ? State::Empty : State::Ready);
 }
 
@@ -505,7 +508,7 @@ void FileListModel::setError(const QString &message) {
     beginResetModel();
     m_entries.clear();
     endResetModel();
-    m_emptyMessage = message;
+    m_failureMessage = message;
     setState(State::Failed);
 }
 

@@ -64,7 +64,7 @@ TestCase {
                 }
                 fileModel: ListModel {
                     property string breadcrumb: "—"
-                    property string emptyMessage: ""
+                    property string failureMessage: ""
                     property bool loading: false
                     property bool failed: false
                     property bool empty: false

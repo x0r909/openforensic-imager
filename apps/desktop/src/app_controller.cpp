@@ -6,6 +6,8 @@
 #include <QJsonArray>
 #include <QUuid>
 
+#include <utility>
+
 namespace {
 
 /// The partition crumb names the filesystem it holds, so two partitions of one
@@ -176,7 +178,7 @@ void AppController::addEvidenceToCase() {
     trackJob(jobId,
              {QStringLiteral("Capture source identity"),
               QStringLiteral("source_snapshot_for_case"), m_selectedImageId,
-              m_selectedImagePath, 0, 0, {}});
+              m_selectedImagePath, 0, 0});
 }
 
 void AppController::startAcquisition(const QString &sourcePath) {
@@ -211,7 +213,7 @@ void AppController::startAcquisition(const QString &sourcePath) {
     }
     trackJob(jobId,
              {QStringLiteral("Acquire image"), QStringLiteral("acquisition"),
-              m_selectedImageId, sourcePath, 0, 0, {}});
+              m_selectedImageId, sourcePath, 0, 0});
     setStatus(QStringLiteral("Acquisition running"));
 }
 
@@ -251,7 +253,7 @@ void AppController::startVerification(const QString &imagePath) {
     }
     trackJob(jobId,
              {QStringLiteral("Verify image"), QStringLiteral("verification"), {}, imagePath,
-              0, 0, {}});
+              0, 0});
     setStatus(QStringLiteral("Verification running"));
 }
 
@@ -291,7 +293,7 @@ void AppController::identifyImage(const QString &path) {
     }
     trackJob(jobId,
              {QStringLiteral("Identify image"), QStringLiteral("image_identify"),
-              QUuid::createUuid().toString(QUuid::WithoutBraces), path, 0, 0, {}});
+              QUuid::createUuid().toString(QUuid::WithoutBraces), path, 0, 0});
     setStatus(QStringLiteral("Opening image"));
 }
 
@@ -307,7 +309,7 @@ void AppController::analyzePartitions(const QString &imageId, const QString &pat
     }
     trackJob(jobId,
              {QStringLiteral("Analyze partitions"), QStringLiteral("partition_analysis"),
-              imageId, path, 0, 0, {}});
+              imageId, path, 0, 0});
 }
 
 void AppController::openFilesystem(const QString &imageId, const QString &path,
@@ -324,7 +326,7 @@ void AppController::openFilesystem(const QString &imageId, const QString &path,
     }
     trackJob(jobId,
              {QStringLiteral("Open filesystem"), QStringLiteral("filesystem_open"),
-              imageId, path, offset, 0, {}});
+              imageId, path, offset, 0});
 }
 
 void AppController::listDirectory(quint64 inode) {
@@ -332,8 +334,12 @@ void AppController::listDirectory(quint64 inode) {
         return;
     }
     m_currentDirectoryInode = inode;
-    const QStringList location = breadcrumbSegments();
-    m_files.setBreadcrumb(location);
+    QStringList directories;
+    for (const DirectoryLevel &level : std::as_const(m_directoryStack)) {
+        directories.append(level.name);
+    }
+    m_files.setBreadcrumb(QFileInfo(m_selectedImagePath).fileName(), m_partitionLabel,
+                          directories);
     m_files.setLoading();
     QString error;
     const QString jobId = m_abi.submit(
@@ -348,23 +354,18 @@ void AppController::listDirectory(quint64 inode) {
     }
     trackJob(jobId,
              {QStringLiteral("List directory"), QStringLiteral("filesystem_list"),
-              m_selectedImageId, m_currentFilesystemPath, m_currentFilesystemOffset, inode,
-              location});
+              m_selectedImageId, m_currentFilesystemPath, m_currentFilesystemOffset, inode});
 }
 
-QStringList AppController::breadcrumbSegments() const {
-    QStringList segments;
-    if (!m_selectedImagePath.isEmpty()) {
-        segments.append(QFileInfo(m_selectedImagePath).fileName());
-    }
-    if (!m_partitionLabel.isEmpty()) {
-        segments.append(m_partitionLabel);
-    }
-    if (!m_currentFilesystemPath.isEmpty()) {
-        segments.append(QStringLiteral("/"));
-        segments.append(m_directoryNames);
-    }
-    return segments;
+void AppController::resetFilesystem() {
+    m_currentFilesystemPath.clear();
+    m_currentFilesystemOffset = 0;
+    m_currentDirectoryInode = 0;
+    m_directoryStack.clear();
+    m_partitionName.clear();
+    m_partitionLabel.clear();
+    m_files.clear();
+    emit navigationChanged();
 }
 
 void AppController::retryListing() {
@@ -385,14 +386,14 @@ void AppController::activateNode(const QVariantMap &node) {
     m_selectedImageId = id;
     m_selectedImagePath = path;
     if (node.value(QStringLiteral("image")).toBool()) {
-        m_partitionName.clear();
-        m_partitionLabel.clear();
+        resetFilesystem();
         m_properties.setFromImage(path);
         setStatus(QStringLiteral("Image selected"));
         analyzePartitions(id, path);
         return;
     }
     if (node.value(QStringLiteral("partition")).toBool()) {
+        resetFilesystem();
         m_partitionName = node.value(QStringLiteral("name")).toString();
         m_properties.setFromPartition(QJsonObject::fromVariantMap(payload));
         openFilesystem(id, path, offset);
@@ -405,10 +406,8 @@ void AppController::activateNode(const QVariantMap &node) {
             partitionLabel(m_partitionName, payload.value(QStringLiteral("kind")).toString());
         m_currentFilesystemPath = path;
         m_currentFilesystemOffset = offset;
-        m_currentDirectoryInode =
-            payload.value(QStringLiteral("root_inode")).toULongLong();
+        m_currentDirectoryInode = payload.value(QStringLiteral("root_inode")).toULongLong();
         m_directoryStack.clear();
-        m_directoryNames.clear();
         listDirectory(m_currentDirectoryInode);
         emit navigationChanged();
     }
@@ -425,8 +424,8 @@ void AppController::selectFile(const QVariantMap &entry) {
 
 void AppController::openFile(const QVariantMap &entry) {
     if (entry.value(QStringLiteral("is_directory")).toBool()) {
-        m_directoryStack.append(m_currentDirectoryInode);
-        m_directoryNames.append(entry.value(QStringLiteral("name")).toString());
+        m_directoryStack.append(
+            {m_currentDirectoryInode, entry.value(QStringLiteral("name")).toString()});
         listDirectory(entry.value(QStringLiteral("metadata_address")).toULongLong());
         emit navigationChanged();
     }
@@ -436,10 +435,7 @@ void AppController::navigateUp() {
     if (m_directoryStack.isEmpty()) {
         return;
     }
-    m_currentDirectoryInode = m_directoryStack.takeLast();
-    if (!m_directoryNames.isEmpty()) {
-        m_directoryNames.removeLast();
-    }
+    m_currentDirectoryInode = m_directoryStack.takeLast().inode;
     listDirectory(m_currentDirectoryInode);
     emit navigationChanged();
 }
@@ -479,6 +475,12 @@ void AppController::pollJobs() {
 void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &snapshot) {
     const PendingJob pending = m_pending.value(jobId);
     m_tasks.addOrUpdate(jobId, pending.title, snapshot);
+    // A listing for a directory the examiner has already left must not
+    // overwrite the current trail or rows.
+    const auto isCurrentListing = [this](const PendingJob &job) {
+        return job.imagePath == m_currentFilesystemPath
+            && job.inode == m_currentDirectoryInode;
+    };
     const QString status = snapshot.value(QStringLiteral("status")).toString();
     const bool terminal = status == QStringLiteral("succeeded")
         || status == QStringLiteral("partial")
@@ -498,8 +500,7 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
         // a stale job for a directory they already left does not overwrite the
         // current listing.
         if (pending.operation == QStringLiteral("filesystem_list")
-            && pending.imagePath == m_currentFilesystemPath
-            && pending.inode == m_currentDirectoryInode) {
+            && isCurrentListing(pending)) {
             m_files.setError(snapshot.value(QStringLiteral("message")).toString());
         }
         emit errorRaised(snapshot.value(QStringLiteral("message")).toString());
@@ -536,6 +537,7 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
         m_evidence.setImages(images);
         m_selectedImageId = imageId;
         m_selectedImagePath = pending.imagePath;
+        resetFilesystem();
         m_properties.setFromImage(pending.imagePath);
         analyzePartitions(imageId, pending.imagePath);
         setStatus(QStringLiteral("Image opened read-only"));
@@ -553,17 +555,14 @@ void AppController::handleJobUpdate(const QString &jobId, const QJsonObject &sna
         m_currentDirectoryInode =
             result.value(QStringLiteral("root_inode")).toVariant().toULongLong();
         m_directoryStack.clear();
-        m_directoryNames.clear();
         m_partitionLabel = partitionLabel(
             m_partitionName, result.value(QStringLiteral("kind")).toString());
         listDirectory(m_currentDirectoryInode);
         emit navigationChanged();
     } else if (pending.operation == QStringLiteral("filesystem_list")) {
-        if (pending.imagePath != m_currentFilesystemPath
-            || pending.inode != m_currentDirectoryInode) {
+        if (!isCurrentListing(pending)) {
             return;
         }
-        m_files.setBreadcrumb(pending.locationSegments);
         m_files.setEntries(result.value(QStringLiteral("entries")).toArray());
         setStatus(QStringLiteral("Directory loaded"));
     } else if (pending.operation == QStringLiteral("hex_preview")) {
@@ -653,7 +652,7 @@ void AppController::loadPreview(const QVariantMap &entry, const QString &tab) {
     if (!hexJob.isEmpty()) {
         trackJob(hexJob, {QStringLiteral("Hex preview"), QStringLiteral("hex_preview"),
                           m_selectedImageId, m_currentFilesystemPath,
-                          m_currentFilesystemOffset, metadataAddress, {}});
+                          m_currentFilesystemOffset, metadataAddress});
     }
     const QString textJob = m_abi.submit(
         {{QStringLiteral("operation"), QStringLiteral("text_preview")},
@@ -667,7 +666,7 @@ void AppController::loadPreview(const QVariantMap &entry, const QString &tab) {
     if (!textJob.isEmpty()) {
         trackJob(textJob, {QStringLiteral("Text preview"), QStringLiteral("text_preview"),
                            m_selectedImageId, m_currentFilesystemPath,
-                           m_currentFilesystemOffset, metadataAddress, {}});
+                           m_currentFilesystemOffset, metadataAddress});
     }
     const QString signatureJob = m_abi.submit(
         {{QStringLiteral("operation"), QStringLiteral("file_signature")},
@@ -680,7 +679,7 @@ void AppController::loadPreview(const QVariantMap &entry, const QString &tab) {
         trackJob(signatureJob, {QStringLiteral("Identify file signature"),
                                 QStringLiteral("file_signature"), m_selectedImageId,
                                 m_currentFilesystemPath, m_currentFilesystemOffset,
-                                metadataAddress, {}});
+                                metadataAddress});
     }
     m_viewer.setMetadata(QStringLiteral("Metadata address: %1\nPath: %2")
                              .arg(metadataAddress)

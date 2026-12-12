@@ -75,6 +75,7 @@ public:
     Q_INVOKABLE void selectFile(const QVariantMap &entry);
     Q_INVOKABLE void openFile(const QVariantMap &entry);
     Q_INVOKABLE void navigateUp();
+    /// Re-lists the directory whose listing failed, keeping the trail.
     Q_INVOKABLE void retryListing();
     Q_INVOKABLE void cancelJob(const QString &jobId);
     Q_INVOKABLE void clearCompletedTasks();
@@ -120,7 +121,11 @@ private:
         QString imagePath;
         quint64 offset = 0;
         quint64 inode = 0;
-        QStringList locationSegments;
+    };
+
+    struct DirectoryLevel {
+        quint64 inode = 0;
+        QString name;
     };
 
     void trackJob(const QString &jobId, const PendingJob &pending);
@@ -129,8 +134,11 @@ private:
     void identifyImage(const QString &path);
     void analyzePartitions(const QString &imageId, const QString &path);
     void openFilesystem(const QString &imageId, const QString &path, quint64 offset);
+    /// Leaves any previous filesystem and returns the file panel to its empty
+    /// state before another image or partition is opened.
+    void resetFilesystem();
+    /// Lists `inode` and shows the current trail while the job runs.
     void listDirectory(quint64 inode);
-    QStringList breadcrumbSegments() const;
     void loadPreview(const QVariantMap &entry, const QString &tab);
     QString currentImageId() const;
     QString caseAuditPath() const;
@@ -148,8 +156,7 @@ private:
     QString m_currentFilesystemPath;
     quint64 m_currentFilesystemOffset = 0;
     quint64 m_currentDirectoryInode = 0;
-    QList<quint64> m_directoryStack;
-    QStringList m_directoryNames;
+    QList<DirectoryLevel> m_directoryStack;
     QString m_partitionName;
     QString m_partitionLabel;
     QString m_statusText = QStringLiteral("Ready.");

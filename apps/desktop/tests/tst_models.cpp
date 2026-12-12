@@ -45,6 +45,7 @@ private slots:
     void fileListComposesBreadcrumb();
     void fileListClassifiesStatus();
     void fileListReportsListingStates();
+    void fileListNavigationEnablesUpOnlyBelowRoot();
     void propertiesExposeTimestampProvenance();
     void taskModelUpdatesProgress();
     void taskModelReportsRunningJobText();
@@ -287,7 +288,6 @@ void ModelTests::evidenceTreeShowsPartitionsAndFilesystem() {
 
 void ModelTests::fileListFormatsEntries() {
     FileListModel model;
-    model.setBreadcrumb({QStringLiteral("/")});
     model.setEntries(
         {QJsonObject{{QStringLiteral("name"), QStringLiteral("hello.txt")},
                      {QStringLiteral("metadata_address"), 42},
@@ -307,7 +307,6 @@ void ModelTests::fileListFormatsEntries() {
 
 void ModelTests::fileListMarksDeletedEntries() {
     FileListModel model;
-    model.setBreadcrumb({QStringLiteral("/")});
     model.setEntries(
         {QJsonObject{{QStringLiteral("name"), QStringLiteral("removed.txt")},
                      {QStringLiteral("metadata_address"), 43},
@@ -326,28 +325,29 @@ void ModelTests::fileListComposesBreadcrumb() {
     QCOMPARE(model.breadcrumb(), QString());
     QCOMPARE(model.rowCount(), 0);
 
-    model.setBreadcrumb({QStringLiteral("ws01-cdrive.raw"),
-                         QStringLiteral("Partition 1 (NTFS)"), QStringLiteral("/")});
+    model.setBreadcrumb(QStringLiteral("ws01-cdrive.raw"),
+                        QStringLiteral("Partition 1 (NTFS)"), {});
     QCOMPARE(model.breadcrumb(),
-             QStringLiteral("ws01-cdrive.raw / Partition 1 (NTFS) /"));
+             QStringLiteral("ws01-cdrive.raw / Partition 1 (NTFS) / Root"));
 
-    model.setBreadcrumb({QStringLiteral("ws01-cdrive.raw"),
-                         QStringLiteral("Partition 1 (NTFS)"), QStringLiteral("/"),
-                         QStringLiteral("Users"), QStringLiteral("examiner")});
-    QCOMPARE(model.breadcrumb(),
-             QStringLiteral("ws01-cdrive.raw / Partition 1 (NTFS) / Users / examiner"));
+    model.setBreadcrumb(QStringLiteral("ws01-cdrive.raw"),
+                        QStringLiteral("Partition 1 (NTFS)"),
+                        {QStringLiteral("Users"), QStringLiteral("examiner")});
+    QCOMPARE(model.breadcrumb(), QStringLiteral(
+                 "ws01-cdrive.raw / Partition 1 (NTFS) / Root / Users / examiner"));
 
     // The trail survives a reload, so a failed or empty listing still says
     // where the examiner is.
     model.setEntries({});
-    QCOMPARE(model.breadcrumb(),
-             QStringLiteral("ws01-cdrive.raw / Partition 1 (NTFS) / Users / examiner"));
+    QCOMPARE(model.breadcrumb(), QStringLiteral(
+                 "ws01-cdrive.raw / Partition 1 (NTFS) / Root / Users / examiner"));
 
-    // Blank segments are not crumbs and never leave stray separators.
-    model.setBreadcrumb({QString(), QStringLiteral("  ")});
+    // A blank part is not a crumb and never leaves a doubled separator.
+    model.setBreadcrumb(QStringLiteral("disk.raw"), QString(), {});
+    QCOMPARE(model.breadcrumb(), QStringLiteral("disk.raw / Root"));
+
+    model.clear();
     QCOMPARE(model.breadcrumb(), QString());
-    model.setBreadcrumb({QStringLiteral("disk.raw"), QString(), QStringLiteral("/")});
-    QCOMPARE(model.breadcrumb(), QStringLiteral("disk.raw /"));
 }
 
 void ModelTests::fileListClassifiesStatus() {
@@ -398,19 +398,19 @@ void ModelTests::fileListReportsListingStates() {
     QVERIFY(!model.failed());
     QVERIFY(!model.empty());
 
-    model.setBreadcrumb({QStringLiteral("disk.raw"), QStringLiteral("/")});
+    model.setBreadcrumb(QStringLiteral("disk.raw"), QString(), {});
     model.setLoading();
     QVERIFY(model.loading());
     QVERIFY(!model.failed());
     QVERIFY(!model.empty());
     QCOMPARE(model.rowCount(), 0);
-    QCOMPARE(model.breadcrumb(), QStringLiteral("disk.raw /"));
+    QCOMPARE(model.breadcrumb(), QStringLiteral("disk.raw / Root"));
 
     model.setError(QStringLiteral("Directory could not be read."));
     QVERIFY(!model.loading());
     QVERIFY(model.failed());
-    QCOMPARE(model.emptyMessage(), QStringLiteral("Directory could not be read."));
-    QCOMPARE(model.breadcrumb(), QStringLiteral("disk.raw /"));
+    QCOMPARE(model.failureMessage(), QStringLiteral("Directory could not be read."));
+    QCOMPARE(model.breadcrumb(), QStringLiteral("disk.raw / Root"));
 
     // Retry succeeds once the directory is readable again.
     model.setEntries({QJsonObject{{QStringLiteral("name"), QStringLiteral("hello.txt")},
@@ -424,7 +424,34 @@ void ModelTests::fileListReportsListingStates() {
     model.setEntries({});
     QVERIFY(model.empty());
     QVERIFY(!model.failed());
-    QCOMPARE(model.breadcrumb(), QStringLiteral("disk.raw /"));
+    QCOMPARE(model.breadcrumb(), QStringLiteral("disk.raw / Root"));
+
+    model.clear();
+    QVERIFY(!model.loading());
+    QVERIFY(!model.failed());
+    QVERIFY(!model.empty());
+    QCOMPARE(model.rowCount(), 0);
+    QCOMPARE(model.breadcrumb(), QString());
+}
+
+void ModelTests::fileListNavigationEnablesUpOnlyBelowRoot() {
+    AppController controller;
+    QVERIFY(!controller.canNavigateUp());
+
+    // No filesystem is open, so entering a directory only moves the trail; no
+    // listing job is submitted and Up is the only way back.
+    controller.openFile(QVariantMap{{QStringLiteral("is_directory"), true},
+                                    {QStringLiteral("name"), QStringLiteral("Users")},
+                                    {QStringLiteral("metadata_address"), 3}});
+    QVERIFY(controller.canNavigateUp());
+
+    controller.navigateUp();
+    QVERIFY(!controller.canNavigateUp());
+    QCOMPARE(controller.fileModel()->rowCount(), 0);
+
+    // Retry with nothing open is a no-op, not a request.
+    controller.retryListing();
+    QCOMPARE(controller.fileModel()->rowCount(), 0);
 }
 
 void ModelTests::propertiesExposeTimestampProvenance() {

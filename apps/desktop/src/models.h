@@ -78,8 +78,9 @@ private:
 class FileListModel : public QAbstractListModel {
     Q_OBJECT
     /// The image / partition / directory trail, joined for display.
-    Q_PROPERTY(QString breadcrumb READ breadcrumb NOTIFY locationChanged)
-    Q_PROPERTY(QString emptyMessage READ emptyMessage NOTIFY stateChanged)
+    Q_PROPERTY(QString breadcrumb READ breadcrumb NOTIFY breadcrumbChanged)
+    /// The backend message a failed listing shows; empty in every other state.
+    Q_PROPERTY(QString failureMessage READ failureMessage NOTIFY stateChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY stateChanged)
     Q_PROPERTY(bool failed READ failed NOTIFY stateChanged)
     Q_PROPERTY(bool empty READ empty NOTIFY stateChanged)
@@ -102,22 +103,32 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
+    /// The image / partition / directory trail currently shown.
     QString breadcrumb() const;
-    QString emptyMessage() const;
+    /// The backend message for the failed state; empty otherwise.
+    QString failureMessage() const;
     bool loading() const;
     bool failed() const;
+    /// Whether the last listing succeeded with no entries.
     bool empty() const;
 
+    /// The raw entry for `row`, or an empty map.
     Q_INVOKABLE QVariantMap entryAt(int row) const;
-    /// Sets the display trail. Each segment is a crumb except a "/" segment,
-    /// which marks the filesystem root.
-    void setBreadcrumb(const QStringList &segments);
+    /// Returns to the no-filesystem state and drops the trail.
+    void clear();
+    /// Sets the image / partition / directory trail. The model contributes the
+    /// root crumb, and blank parts are dropped.
+    void setBreadcrumb(const QString &image, const QString &partition,
+                       const QStringList &directories);
+    /// Clears the rows and shows the loading state until setEntries/setError.
     void setLoading();
+    /// Replaces the rows and classifies each entry's status.
     void setEntries(const QJsonArray &entries);
+    /// Shows the failed state with the backend's message, keeping the trail.
     void setError(const QString &message);
 
 signals:
-    void locationChanged();
+    void breadcrumbChanged();
     void stateChanged();
 
 private:
@@ -139,7 +150,7 @@ private:
 
     QList<Entry> m_entries;
     QString m_breadcrumb;
-    QString m_emptyMessage;
+    QString m_failureMessage;
     State m_state = State::NoFilesystem;
 };
 
