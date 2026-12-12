@@ -75,6 +75,7 @@ public:
     Q_INVOKABLE void selectFile(const QVariantMap &entry);
     Q_INVOKABLE void openFile(const QVariantMap &entry);
     Q_INVOKABLE void navigateUp();
+    Q_INVOKABLE void retryListing();
     Q_INVOKABLE void cancelJob(const QString &jobId);
     Q_INVOKABLE void clearCompletedTasks();
     Q_INVOKABLE void setStatus(const QString &text);
@@ -119,7 +120,7 @@ private:
         QString imagePath;
         quint64 offset = 0;
         quint64 inode = 0;
-        QString location;
+        QStringList locationSegments;
     };
 
     void trackJob(const QString &jobId, const PendingJob &pending);
@@ -128,7 +129,8 @@ private:
     void identifyImage(const QString &path);
     void analyzePartitions(const QString &imageId, const QString &path);
     void openFilesystem(const QString &imageId, const QString &path, quint64 offset);
-    void listDirectory(quint64 inode, const QString &label);
+    void listDirectory(quint64 inode);
+    QStringList breadcrumbSegments() const;
     void loadPreview(const QVariantMap &entry, const QString &tab);
     QString currentImageId() const;
     QString caseAuditPath() const;
@@ -147,6 +149,9 @@ private:
     quint64 m_currentFilesystemOffset = 0;
     quint64 m_currentDirectoryInode = 0;
     QList<quint64> m_directoryStack;
+    QStringList m_directoryNames;
+    QString m_partitionName;
+    QString m_partitionLabel;
     QString m_statusText = QStringLiteral("Ready.");
     QString m_caseDatabasePath;
     QString m_caseId;

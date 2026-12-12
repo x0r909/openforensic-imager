@@ -8,6 +8,8 @@ Item {
     property string title: ""
     property string body: ""
     property string actionText: ""
+    /// Draws the static loading rule the spec pairs with a loading panel.
+    property bool busy: false
     signal actionTriggered()
 
     ColumnLayout {
@@ -16,6 +18,7 @@ Item {
         spacing: root.theme.space3
 
         Text {
+            objectName: "emptyTitle"
             Layout.fillWidth: true
             text: root.title
             textFormat: Text.PlainText
@@ -27,6 +30,7 @@ Item {
         }
 
         Text {
+            objectName: "emptyBody"
             Layout.fillWidth: true
             text: root.body
             textFormat: Text.PlainText
@@ -37,7 +41,22 @@ Item {
             lineHeight: 1.35
         }
 
+        Rectangle {
+            objectName: "emptyBusy"
+            Layout.fillWidth: true
+            Layout.preferredHeight: 4
+            visible: root.busy
+            color: root.theme.borderSubtle
+
+            Rectangle {
+                width: parent.width * 0.25
+                height: parent.height
+                color: root.theme.accent
+            }
+        }
+
         AppButton {
+            objectName: "emptyAction"
             visible: root.actionText.length > 0
             text: root.actionText
             variant: "primary"

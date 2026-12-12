@@ -14,16 +14,21 @@ TestCase {
         property bool canNavigateUp: false
         property int selections: 0
         property int activations: 0
-        function navigateUp() {}
+        property int retries: 0
+        property int upRequests: 0
+        function navigateUp() { upRequests += 1 }
+        function retryListing() { retries += 1 }
         function addImage() {}
         function selectFile(entry) { selections += 1 }
         function openFile(entry) { activations += 1 }
     }
 
     component MockFileModel: ListModel {
-        property string locationLabel: "/"
-        property string emptyMessage: "No directory selected."
+        property string breadcrumb: ""
+        property string emptyMessage: ""
         property bool loading: false
+        property bool failed: false
+        property bool empty: false
         function rowCount() { return count }
         function entryAt(index) { return get(index) }
     }
@@ -51,24 +56,40 @@ TestCase {
         return [
             { name: "hello.txt", sizeText: "16 B", typeText: "File",
               metadataText: "42", statusText: "Allocated",
-              deleted: false, isDirectory: false },
+              deleted: false, unknownMetadata: false, isDirectory: false },
             { name: "system", sizeText: "0 B", typeText: "Directory",
               metadataText: "3", statusText: "Allocated",
-              deleted: false, isDirectory: true },
+              deleted: false, unknownMetadata: false, isDirectory: true },
             { name: "old.log", sizeText: "1 KB", typeText: "File",
               metadataText: "7", statusText: "Deleted",
-              deleted: true, isDirectory: false }
+              deleted: true, unknownMetadata: false, isDirectory: false },
+            { name: "orphan.bin", sizeText: "2 KB", typeText: "Unknown",
+              metadataText: "0", statusText: "Unknown metadata",
+              deleted: false, unknownMetadata: true, isDirectory: false }
         ];
     }
 
     function makeList(rows) {
         controller.selections = 0;
         controller.activations = 0;
+        controller.retries = 0;
+        controller.upRequests = 0;
         fileModel.clear();
+        fileModel.loading = false;
+        fileModel.failed = false;
+        fileModel.empty = rows.length === 0;
+        fileModel.emptyMessage = "";
         for (let index = 0; index < rows.length; ++index) {
             fileModel.append(rows[index]);
         }
         wait(50);
+        // A previous test may have left focus on the empty-state action; each
+        // selection test starts from the list so keyboard navigation is real.
+        const list = findChild(testCase, "fileList");
+        if (list !== null) {
+            list.forceActiveFocus();
+        }
+        wait(0);
         return testCase;
     }
 
@@ -98,6 +119,122 @@ TestCase {
         compare(findChild(second, "selectionRule").visible, false);
         verify(Qt.colorEqual(findChild(first, "rowBackground").color, harness.theme.selection));
         compare(findChild(first, "selectionRule").visible, true);
+    }
+
+    function test_breadcrumb_elides_the_middle_and_keeps_the_trail() {
+        const harness = makeList(fileRows());
+        harness.fileModel.breadcrumb =
+            "ws01-cdrive.raw / Partition 1 (NTFS) / Users / examiner";
+        wait(0);
+        const breadcrumb = findChild(harness, "fileBreadcrumb");
+        verify(breadcrumb !== null, "missing breadcrumb");
+        compare(breadcrumb.text,
+                "ws01-cdrive.raw / Partition 1 (NTFS) / Users / examiner");
+        compare(breadcrumb.elide, Text.ElideMiddle);
+        compare(breadcrumb.Accessible.description,
+                "ws01-cdrive.raw / Partition 1 (NTFS) / Users / examiner");
+    }
+
+    function test_columns_match_the_reference_proportions() {
+        const harness = makeList(fileRows());
+        const header = findChild(harness, "fileListHeader");
+        verify(header !== null, "missing table header");
+        compare(header.width, 660 - 2 * harness.theme.space3);
+
+        const expected = [0.40, 0.10, 0.14, 0.22, 0.14];
+        const names = ["nameColumn", "sizeColumn", "typeColumn",
+                       "metadataColumn", "statusColumn"];
+        for (let index = 0; index < names.length; ++index) {
+            const column = findChild(header, names[index]);
+            verify(column !== null, "missing column " + names[index]);
+            verify(Math.abs(column.width - header.width * expected[index]) < 1,
+                   names[index] + " is " + column.width + "px, expected "
+                   + (header.width * expected[index]) + "px");
+        }
+    }
+
+    function test_deleted_and_unknown_metadata_render_as_text_badges() {
+        const harness = makeList(fileRows());
+        const list = findChild(harness, "fileList");
+        const deletedRow = list.itemAtIndex(2);
+        const unknownRow = list.itemAtIndex(3);
+        verify(deletedRow !== null && unknownRow !== null, "missing status rows");
+
+        const deleted = findChild(deletedRow, "deletedBadge");
+        compare(deleted.visible, true);
+        compare(findChild(deleted, "badgeLabel").text, "Deleted");
+        verify(Qt.colorEqual(findChild(deleted, "badgeMarker").color,
+                             harness.theme.error));
+
+        const unknown = findChild(unknownRow, "unknownMetadataBadge");
+        compare(unknown.visible, true);
+        compare(findChild(unknown, "badgeLabel").text, "Unknown metadata");
+        verify(Qt.colorEqual(findChild(unknown, "badgeMarker").color,
+                             harness.theme.textMuted));
+        compare(findChild(unknownRow, "statusText").visible, false);
+
+        const allocated = findChild(list.itemAtIndex(0), "statusText");
+        compare(allocated.visible, true);
+        compare(allocated.text, "Allocated");
+        compare(findChild(list.itemAtIndex(0), "deletedBadge").visible, false);
+        compare(findChild(list.itemAtIndex(0), "unknownMetadataBadge").visible, false);
+    }
+
+    function test_up_is_disabled_at_the_root() {
+        const harness = makeList(fileRows());
+        const up = findChild(harness, "upButton");
+        verify(up !== null, "missing Up");
+        compare(up.enabled, false);
+        harness.controller.canNavigateUp = true;
+        wait(0);
+        compare(up.enabled, true);
+    }
+
+    function test_empty_loading_and_failed_states_name_the_next_action() {
+        // Failed: Retry re-lists the same directory.
+        let harness = makeList([]);
+        harness.fileModel.failed = true;
+        harness.fileModel.empty = false;
+        harness.fileModel.emptyMessage = "Permission denied.";
+        wait(0);
+        let state = findChild(harness, "fileListEmptyState");
+        verify(state !== null, "missing empty state");
+        compare(state.visible, true);
+        compare(state.title, "Directory could not be read");
+        compare(state.body, "Permission denied.");
+        compare(state.actionText, "Retry");
+        mouseClick(findChild(state, "emptyAction"), 10, 10);
+        wait(0);
+        compare(harness.controller.retries, 1);
+
+        // Loading: the next action is Up once the listing finishes.
+        harness.fileModel.failed = false;
+        harness.fileModel.loading = true;
+        harness.controller.canNavigateUp = true;
+        wait(0);
+        compare(state.title, "Loading directory");
+        verify(state.body.indexOf("Up is available") >= 0);
+        compare(state.busy, true);
+        compare(state.actionText, "");
+
+        // Empty directory: Up returns to the parent.
+        harness.fileModel.loading = false;
+        harness.fileModel.empty = true;
+        wait(0);
+        compare(state.title, "No entries");
+        verify(state.body.indexOf("Use Up") >= 0);
+        compare(state.busy, false);
+        compare(state.actionText, "Up");
+        mouseClick(findChild(state, "emptyAction"), 10, 10);
+        wait(0);
+        compare(harness.controller.upRequests, 1);
+
+        // Nothing selected: the next action adds an image.
+        harness.fileModel.empty = false;
+        harness.controller.canNavigateUp = false;
+        wait(0);
+        compare(state.title, "No filesystem selected");
+        compare(state.actionText, "Add disk image");
     }
 
     function test_keyboard_selection_matches_mouse() {

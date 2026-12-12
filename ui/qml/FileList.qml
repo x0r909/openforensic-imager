@@ -36,38 +36,53 @@ Rectangle {
                 spacing: root.theme.space2
 
                 AppButton {
+                    objectName: "upButton"
                     text: "Up"
                     variant: "secondary"
                     theme: root.theme
                     enabled: root.controller.canNavigateUp
                     onClicked: root.controller.navigateUp()
                     Accessible.name: "Go to parent directory"
+                    Accessible.description: root.fileModel.breadcrumb
                 }
 
                 Text {
+                    id: breadcrumb
+                    objectName: "fileBreadcrumb"
                     Layout.fillWidth: true
-                    text: root.fileModel.locationLabel
+                    text: root.fileModel.breadcrumb.length > 0
+                        ? root.fileModel.breadcrumb : "—"
                     textFormat: Text.PlainText
                     color: root.theme.textMuted
                     font.family: root.theme.uiFont
                     font.pixelSize: root.theme.fontCaption
                     elide: Text.ElideMiddle
+                    // The full trail stays reachable when the middle elides.
+                    Accessible.description: root.fileModel.breadcrumb
+                    ToolTip.visible: breadcrumbHover.hovered && breadcrumb.truncated
+                    ToolTip.text: root.fileModel.breadcrumb
+                    ToolTip.delay: 400
+
+                    HoverHandler {
+                        id: breadcrumbHover
+                    }
                 }
             }
         }
 
         Row {
             id: header
+            objectName: "fileListHeader"
             Layout.fillWidth: true
             Layout.preferredHeight: root.theme.tableHeaderHeight
             Layout.leftMargin: root.theme.space3
             Layout.rightMargin: root.theme.space3
             visible: root.fileModel.rowCount() > 0
-            Text { width: header.width * 0.40; text: "Name"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
-            Text { width: header.width * 0.10; text: "Size"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
-            Text { width: header.width * 0.14; text: "Type"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
-            Text { width: header.width * 0.22; text: "Metadata"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
-            Text { width: header.width * 0.14; text: "Status"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
+            Text { objectName: "nameColumn"; width: header.width * 0.40; text: "Name"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
+            Text { objectName: "sizeColumn"; width: header.width * 0.10; text: "Size"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
+            Text { objectName: "typeColumn"; width: header.width * 0.14; text: "Type"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
+            Text { objectName: "metadataColumn"; width: header.width * 0.22; text: "Metadata"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
+            Text { objectName: "statusColumn"; width: header.width * 0.14; text: "Status"; color: root.theme.textMuted; font.family: root.theme.uiFont; font.pixelSize: root.theme.fontCaption; font.weight: Font.Medium; elide: Text.ElideRight }
         }
 
         Rectangle {
@@ -101,6 +116,7 @@ Rectangle {
                 required property string metadataText
                 required property string statusText
                 required property bool deleted
+                required property bool unknownMetadata
                 required property bool isDirectory
                 width: ListView.view.width
                 height: root.theme.rowHeight
@@ -177,22 +193,36 @@ Rectangle {
                         height: parent.height
                         anchors.verticalCenter: parent.verticalCenter
 
+                        // Badges are right-aligned so a long status such as
+                        // `Unknown metadata` keeps its text inside the panel.
                         Badge {
+                            objectName: "deletedBadge"
                             visible: row.deleted
-                            anchors.left: parent.left
+                            anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                             theme: root.theme
                             text: "Deleted"
                             tone: "deleted"
                         }
+                        Badge {
+                            objectName: "unknownMetadataBadge"
+                            visible: !row.deleted && row.unknownMetadata
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            theme: root.theme
+                            text: "Unknown metadata"
+                            tone: "muted"
+                        }
                         Text {
-                            visible: !row.deleted
+                            objectName: "statusText"
+                            visible: !row.deleted && !row.unknownMetadata
                             text: row.statusText
                             textFormat: Text.PlainText
                             color: root.theme.textMuted
                             font.family: root.theme.uiFont
                             font.pixelSize: root.theme.fontCaption
                             elide: Text.ElideRight
+                            anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                         }
                     }
@@ -207,15 +237,43 @@ Rectangle {
             }
         }
 
+        // Each state names what the examiner can do next. A failed listing
+        // keeps the trail in the header and offers Retry; an empty directory
+        // offers Up unless it is the filesystem root.
         EmptyState {
+            objectName: "fileListEmptyState"
             visible: root.fileModel.rowCount() === 0
             Layout.fillWidth: true
             Layout.fillHeight: true
             theme: root.theme
-            title: root.fileModel.loading ? "Loading directory" : "No filesystem selected"
-            body: root.fileModel.emptyMessage
-            actionText: "Add disk image"
-            onActionTriggered: root.controller.addImage()
+            busy: root.fileModel.loading
+            title: root.fileModel.loading ? "Loading directory"
+                 : root.fileModel.failed ? "Directory could not be read"
+                 : root.fileModel.empty ? "No entries"
+                 : "No filesystem selected"
+            body: root.fileModel.loading
+                      ? "Reading entries. Up is available when the listing finishes."
+                  : root.fileModel.failed
+                      ? root.fileModel.emptyMessage
+                  : root.fileModel.empty
+                      ? root.controller.canNavigateUp
+                          ? "This directory contains no entries. Use Up to return to the parent directory."
+                          : "This directory contains no entries. Choose another partition in Evidence."
+                  : "Add an image, then choose a partition to browse."
+            actionText: root.fileModel.loading ? ""
+                      : root.fileModel.failed ? "Retry"
+                      : root.fileModel.empty
+                          ? (root.controller.canNavigateUp ? "Up" : "")
+                      : "Add disk image"
+            onActionTriggered: {
+                if (root.fileModel.failed) {
+                    root.controller.retryListing();
+                } else if (root.fileModel.empty) {
+                    root.controller.navigateUp();
+                } else {
+                    root.controller.addImage();
+                }
+            }
         }
     }
 }

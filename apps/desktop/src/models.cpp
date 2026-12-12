@@ -73,6 +73,52 @@ QString objectType(quint32 metadataType) {
     }
 }
 
+/// The one status an entry can carry. Deletion is the destructive state and
+/// outranks metadata the parser could not type; TSK's undefined metadata type
+/// (0) is what "Unknown metadata" means here.
+enum class FileStatus { Allocated, Deleted, UnknownMetadata };
+
+FileStatus fileStatus(bool deleted, quint32 metadataType) {
+    if (deleted) {
+        return FileStatus::Deleted;
+    }
+    return metadataType == 0 ? FileStatus::UnknownMetadata : FileStatus::Allocated;
+}
+
+QString fileStatusText(FileStatus status) {
+    switch (status) {
+    case FileStatus::Deleted: return QStringLiteral("Deleted");
+    case FileStatus::UnknownMetadata: return QStringLiteral("Unknown metadata");
+    case FileStatus::Allocated: return QStringLiteral("Allocated");
+    }
+    return QStringLiteral("Allocated");
+}
+
+/// Joins the trail with " / ". A "/" segment marks the filesystem root, so it
+/// keeps its slash and supplies the separator for the names after it.
+QString composeBreadcrumb(const QStringList &segments) {
+    QString breadcrumb;
+    for (const QString &raw : segments) {
+        const QString segment = raw.trimmed();
+        if (segment.isEmpty()) {
+            continue;
+        }
+        if (segment == QStringLiteral("/")) {
+            breadcrumb += breadcrumb.isEmpty() ? QStringLiteral("/")
+                                               : QStringLiteral(" /");
+            continue;
+        }
+        if (breadcrumb.endsWith(QLatin1Char('/'))) {
+            breadcrumb += QLatin1Char(' ') + segment;
+        } else if (!breadcrumb.isEmpty()) {
+            breadcrumb += QStringLiteral(" / ") + segment;
+        } else {
+            breadcrumb = segment;
+        }
+    }
+    return breadcrumb;
+}
+
 QString timestampValue(const QJsonValue &value) {
     if (!value.isObject()) {
         return QStringLiteral("Unavailable");
@@ -371,6 +417,7 @@ QVariant FileListModel::data(const QModelIndex &index, int role) const {
     case MetadataTextRole: return entry.metadataText;
     case StatusTextRole: return entry.statusText;
     case DeletedRole: return entry.deleted;
+    case UnknownMetadataRole: return entry.unknownMetadata;
     case IsDirectoryRole: return entry.directory;
     default: return {};
     }
@@ -384,13 +431,16 @@ QHash<int, QByteArray> FileListModel::roleNames() const {
         {MetadataTextRole, "metadataText"},
         {StatusTextRole, "statusText"},
         {DeletedRole, "deleted"},
+        {UnknownMetadataRole, "unknownMetadata"},
         {IsDirectoryRole, "isDirectory"},
     };
 }
 
-QString FileListModel::locationLabel() const { return m_location; }
+QString FileListModel::breadcrumb() const { return m_breadcrumb; }
 QString FileListModel::emptyMessage() const { return m_emptyMessage; }
-bool FileListModel::loading() const { return m_loading; }
+bool FileListModel::loading() const { return m_state == State::Loading; }
+bool FileListModel::failed() const { return m_state == State::Failed; }
+bool FileListModel::empty() const { return m_state == State::Empty; }
 
 QVariantMap FileListModel::entryAt(int row) const {
     if (row < 0 || row >= m_entries.size()) {
@@ -399,29 +449,32 @@ QVariantMap FileListModel::entryAt(int row) const {
     return m_entries.at(row).raw.toVariantMap();
 }
 
-void FileListModel::clear() {
-    beginResetModel();
-    m_entries.clear();
-    endResetModel();
-    m_loading = false;
-    m_location.clear();
-    m_emptyMessage = QStringLiteral("No directory selected.");
-    emit locationChanged();
+void FileListModel::setState(State state) {
+    if (m_state == state) {
+        return;
+    }
+    m_state = state;
     emit stateChanged();
 }
 
-void FileListModel::setLoading(const QString &location) {
+void FileListModel::setBreadcrumb(const QStringList &segments) {
+    const QString breadcrumb = composeBreadcrumb(segments);
+    if (m_breadcrumb == breadcrumb) {
+        return;
+    }
+    m_breadcrumb = breadcrumb;
+    emit locationChanged();
+}
+
+void FileListModel::setLoading() {
     beginResetModel();
     m_entries.clear();
     endResetModel();
-    m_loading = true;
-    m_location = location;
-    m_emptyMessage = QStringLiteral("Loading directory entries.");
-    emit locationChanged();
-    emit stateChanged();
+    m_emptyMessage.clear();
+    setState(State::Loading);
 }
 
-void FileListModel::setEntries(const QString &location, const QJsonArray &entries) {
+void FileListModel::setEntries(const QJsonArray &entries) {
     beginResetModel();
     m_entries.clear();
     for (const QJsonValue &value : entries) {
@@ -431,42 +484,29 @@ void FileListModel::setEntries(const QString &location, const QJsonArray &entrie
         entry.name = object.value(QStringLiteral("name")).toString();
         entry.directory = object.value(QStringLiteral("is_directory")).toBool();
         entry.deleted = object.value(QStringLiteral("deleted")).toBool();
+        const quint32 metadataType =
+            object.value(QStringLiteral("metadata_type")).toVariant().toUInt();
+        const FileStatus status = fileStatus(entry.deleted, metadataType);
+        entry.unknownMetadata = status == FileStatus::UnknownMetadata;
         const quint64 size = object.value(QStringLiteral("size")).toVariant().toULongLong();
         entry.sizeText = entry.directory ? QStringLiteral("—") : humanBytes(size);
-        entry.typeText = objectType(
-            object.value(QStringLiteral("metadata_type")).toVariant().toUInt());
+        entry.typeText = objectType(metadataType);
         entry.metadataText = QString::number(
             object.value(QStringLiteral("metadata_address")).toVariant().toULongLong());
-        entry.statusText = entry.deleted ? QStringLiteral("Deleted")
-                                         : QStringLiteral("Allocated");
+        entry.statusText = fileStatusText(status);
         m_entries.append(entry);
     }
     endResetModel();
-    m_loading = false;
-    m_location = location;
-    m_emptyMessage = entries.isEmpty()
-        ? QStringLiteral("This directory contains no entries.")
-        : QString();
-    emit locationChanged();
-    emit stateChanged();
-}
-
-void FileListModel::setEmpty(const QString &message) {
-    beginResetModel();
-    m_entries.clear();
-    endResetModel();
-    m_loading = false;
-    m_emptyMessage = message;
-    emit stateChanged();
+    m_emptyMessage.clear();
+    setState(entries.isEmpty() ? State::Empty : State::Ready);
 }
 
 void FileListModel::setError(const QString &message) {
     beginResetModel();
     m_entries.clear();
     endResetModel();
-    m_loading = false;
     m_emptyMessage = message;
-    emit stateChanged();
+    setState(State::Failed);
 }
 
 PropertiesModel::PropertiesModel(QObject *parent) : QAbstractListModel(parent) {}
@@ -562,8 +602,9 @@ void PropertiesModel::setFromEntry(const QJsonObject &entry) {
     append(QStringLiteral("Content"), QStringLiteral("Type"),
            objectType(entry.value(QStringLiteral("metadata_type")).toVariant().toUInt()));
     append(QStringLiteral("Content"), QStringLiteral("Status"),
-           entry.value(QStringLiteral("deleted")).toBool()
-               ? QStringLiteral("Deleted") : QStringLiteral("Allocated"));
+           fileStatusText(fileStatus(
+               entry.value(QStringLiteral("deleted")).toBool(),
+               entry.value(QStringLiteral("metadata_type")).toVariant().toUInt())));
     append(QStringLiteral("Timestamps"), QStringLiteral("Modified"),
            timestampValue(entry.value(QStringLiteral("mtime"))),
            QStringLiteral("Source semantics are preserved; no timezone is invented."));

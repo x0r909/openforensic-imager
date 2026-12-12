@@ -42,6 +42,9 @@ private slots:
     void evidenceTreeShowsPartitionsAndFilesystem();
     void fileListFormatsEntries();
     void fileListMarksDeletedEntries();
+    void fileListComposesBreadcrumb();
+    void fileListClassifiesStatus();
+    void fileListReportsListingStates();
     void propertiesExposeTimestampProvenance();
     void taskModelUpdatesProgress();
     void taskModelReportsRunningJobText();
@@ -284,8 +287,8 @@ void ModelTests::evidenceTreeShowsPartitionsAndFilesystem() {
 
 void ModelTests::fileListFormatsEntries() {
     FileListModel model;
+    model.setBreadcrumb({QStringLiteral("/")});
     model.setEntries(
-        QStringLiteral("/"),
         {QJsonObject{{QStringLiteral("name"), QStringLiteral("hello.txt")},
                      {QStringLiteral("metadata_address"), 42},
                      {QStringLiteral("size"), 16},
@@ -304,8 +307,8 @@ void ModelTests::fileListFormatsEntries() {
 
 void ModelTests::fileListMarksDeletedEntries() {
     FileListModel model;
+    model.setBreadcrumb({QStringLiteral("/")});
     model.setEntries(
-        QStringLiteral("/"),
         {QJsonObject{{QStringLiteral("name"), QStringLiteral("removed.txt")},
                      {QStringLiteral("metadata_address"), 43},
                      {QStringLiteral("size"), 8},
@@ -316,6 +319,112 @@ void ModelTests::fileListMarksDeletedEntries() {
     QCOMPARE(model.data(model.index(0), FileListModel::DeletedRole).toBool(), true);
     QCOMPARE(model.data(model.index(0), FileListModel::StatusTextRole).toString(),
              QStringLiteral("Deleted"));
+}
+
+void ModelTests::fileListComposesBreadcrumb() {
+    FileListModel model;
+    QCOMPARE(model.breadcrumb(), QString());
+    QCOMPARE(model.rowCount(), 0);
+
+    model.setBreadcrumb({QStringLiteral("ws01-cdrive.raw"),
+                         QStringLiteral("Partition 1 (NTFS)"), QStringLiteral("/")});
+    QCOMPARE(model.breadcrumb(),
+             QStringLiteral("ws01-cdrive.raw / Partition 1 (NTFS) /"));
+
+    model.setBreadcrumb({QStringLiteral("ws01-cdrive.raw"),
+                         QStringLiteral("Partition 1 (NTFS)"), QStringLiteral("/"),
+                         QStringLiteral("Users"), QStringLiteral("examiner")});
+    QCOMPARE(model.breadcrumb(),
+             QStringLiteral("ws01-cdrive.raw / Partition 1 (NTFS) / Users / examiner"));
+
+    // The trail survives a reload, so a failed or empty listing still says
+    // where the examiner is.
+    model.setEntries({});
+    QCOMPARE(model.breadcrumb(),
+             QStringLiteral("ws01-cdrive.raw / Partition 1 (NTFS) / Users / examiner"));
+
+    // Blank segments are not crumbs and never leave stray separators.
+    model.setBreadcrumb({QString(), QStringLiteral("  ")});
+    QCOMPARE(model.breadcrumb(), QString());
+    model.setBreadcrumb({QStringLiteral("disk.raw"), QString(), QStringLiteral("/")});
+    QCOMPARE(model.breadcrumb(), QStringLiteral("disk.raw /"));
+}
+
+void ModelTests::fileListClassifiesStatus() {
+    const auto entry = [](const QString &name, int metadataType, bool deleted) {
+        return QJsonObject{{QStringLiteral("name"), name},
+                           {QStringLiteral("metadata_address"), 42},
+                           {QStringLiteral("metadata_type"), metadataType},
+                           {QStringLiteral("size"), 16},
+                           {QStringLiteral("is_directory"), false},
+                           {QStringLiteral("deleted"), deleted}};
+    };
+    FileListModel model;
+    model.setEntries({entry(QStringLiteral("allocated.txt"), 1, false),
+                      entry(QStringLiteral("removed.txt"), 1, true),
+                      entry(QStringLiteral("orphan.bin"), 0, false),
+                      entry(QStringLiteral("removed-orphan.bin"), 0, true)});
+    QCOMPARE(model.rowCount(), 4);
+
+    QCOMPARE(model.data(model.index(0), FileListModel::StatusTextRole).toString(),
+             QStringLiteral("Allocated"));
+    QCOMPARE(model.data(model.index(0), FileListModel::DeletedRole).toBool(), false);
+    QCOMPARE(model.data(model.index(0), FileListModel::UnknownMetadataRole).toBool(), false);
+
+    QCOMPARE(model.data(model.index(1), FileListModel::StatusTextRole).toString(),
+             QStringLiteral("Deleted"));
+    QCOMPARE(model.data(model.index(1), FileListModel::DeletedRole).toBool(), true);
+    QCOMPARE(model.data(model.index(1), FileListModel::UnknownMetadataRole).toBool(), false);
+
+    // Type 0 is TSK's undefined metadata type: the badge says so instead of
+    // reporting a normal allocation.
+    QCOMPARE(model.data(model.index(2), FileListModel::StatusTextRole).toString(),
+             QStringLiteral("Unknown metadata"));
+    QCOMPARE(model.data(model.index(2), FileListModel::UnknownMetadataRole).toBool(), true);
+    QCOMPARE(model.data(model.index(2), FileListModel::DeletedRole).toBool(), false);
+    QCOMPARE(model.data(model.index(2), FileListModel::TypeTextRole).toString(),
+             QStringLiteral("Unknown"));
+
+    // A deleted entry wins: the destructive state is the one that matters.
+    QCOMPARE(model.data(model.index(3), FileListModel::StatusTextRole).toString(),
+             QStringLiteral("Deleted"));
+    QCOMPARE(model.data(model.index(3), FileListModel::DeletedRole).toBool(), true);
+    QCOMPARE(model.data(model.index(3), FileListModel::UnknownMetadataRole).toBool(), false);
+}
+
+void ModelTests::fileListReportsListingStates() {
+    FileListModel model;
+    QVERIFY(!model.loading());
+    QVERIFY(!model.failed());
+    QVERIFY(!model.empty());
+
+    model.setBreadcrumb({QStringLiteral("disk.raw"), QStringLiteral("/")});
+    model.setLoading();
+    QVERIFY(model.loading());
+    QVERIFY(!model.failed());
+    QVERIFY(!model.empty());
+    QCOMPARE(model.rowCount(), 0);
+    QCOMPARE(model.breadcrumb(), QStringLiteral("disk.raw /"));
+
+    model.setError(QStringLiteral("Directory could not be read."));
+    QVERIFY(!model.loading());
+    QVERIFY(model.failed());
+    QCOMPARE(model.emptyMessage(), QStringLiteral("Directory could not be read."));
+    QCOMPARE(model.breadcrumb(), QStringLiteral("disk.raw /"));
+
+    // Retry succeeds once the directory is readable again.
+    model.setEntries({QJsonObject{{QStringLiteral("name"), QStringLiteral("hello.txt")},
+                                  {QStringLiteral("metadata_address"), 42},
+                                  {QStringLiteral("metadata_type"), 1},
+                                  {QStringLiteral("size"), 16}}});
+    QVERIFY(!model.failed());
+    QVERIFY(!model.empty());
+    QCOMPARE(model.rowCount(), 1);
+
+    model.setEntries({});
+    QVERIFY(model.empty());
+    QVERIFY(!model.failed());
+    QCOMPARE(model.breadcrumb(), QStringLiteral("disk.raw /"));
 }
 
 void ModelTests::propertiesExposeTimestampProvenance() {

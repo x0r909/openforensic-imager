@@ -24,6 +24,7 @@ TestCase {
         function selectFile(entry) {}
         function openFile(entry) {}
         function navigateUp() {}
+        function retryListing() {}
         function cancelJob(jobId) {}
         function createCase() {}
         function addEvidenceToCase() {}
@@ -62,9 +63,11 @@ TestCase {
                     function nodeAt(index) { return {}; }
                 }
                 fileModel: ListModel {
-                    property string locationLabel: "—"
-                    property string emptyMessage: "No directory selected."
+                    property string breadcrumb: "—"
+                    property string emptyMessage: ""
                     property bool loading: false
+                    property bool failed: false
+                    property bool empty: false
                     function entryAt(index) { return {}; }
                 }
                 propertiesModel: ListModel {}

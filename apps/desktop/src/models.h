@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <QList>
 #include <QString>
+#include <QStringList>
 
 /// Maps verification `outcomes` to `verified`, `partial`, or `unverified`:
 /// every digest matched, some matched and none failed, otherwise none.
@@ -76,9 +77,12 @@ private:
 
 class FileListModel : public QAbstractListModel {
     Q_OBJECT
-    Q_PROPERTY(QString locationLabel READ locationLabel NOTIFY locationChanged)
+    /// The image / partition / directory trail, joined for display.
+    Q_PROPERTY(QString breadcrumb READ breadcrumb NOTIFY locationChanged)
     Q_PROPERTY(QString emptyMessage READ emptyMessage NOTIFY stateChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY stateChanged)
+    Q_PROPERTY(bool failed READ failed NOTIFY stateChanged)
+    Q_PROPERTY(bool empty READ empty NOTIFY stateChanged)
 
 public:
     enum Role {
@@ -88,6 +92,7 @@ public:
         MetadataTextRole,
         StatusTextRole,
         DeletedRole,
+        UnknownMetadataRole,
         IsDirectoryRole,
     };
 
@@ -97,15 +102,18 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    QString locationLabel() const;
+    QString breadcrumb() const;
     QString emptyMessage() const;
     bool loading() const;
+    bool failed() const;
+    bool empty() const;
 
     Q_INVOKABLE QVariantMap entryAt(int row) const;
-    Q_INVOKABLE void clear();
-    void setLoading(const QString &location);
-    void setEntries(const QString &location, const QJsonArray &entries);
-    void setEmpty(const QString &message);
+    /// Sets the display trail. Each segment is a crumb except a "/" segment,
+    /// which marks the filesystem root.
+    void setBreadcrumb(const QStringList &segments);
+    void setLoading();
+    void setEntries(const QJsonArray &entries);
     void setError(const QString &message);
 
 signals:
@@ -113,6 +121,8 @@ signals:
     void stateChanged();
 
 private:
+    enum class State { NoFilesystem, Loading, Empty, Ready, Failed };
+
     struct Entry {
         QJsonObject raw;
         QString name;
@@ -121,13 +131,16 @@ private:
         QString metadataText;
         QString statusText;
         bool deleted = false;
+        bool unknownMetadata = false;
         bool directory = false;
     };
 
+    void setState(State state);
+
     QList<Entry> m_entries;
-    QString m_location;
-    QString m_emptyMessage = QStringLiteral("No directory selected.");
-    bool m_loading = false;
+    QString m_breadcrumb;
+    QString m_emptyMessage;
+    State m_state = State::NoFilesystem;
 };
 
 class PropertiesModel : public QAbstractListModel {
